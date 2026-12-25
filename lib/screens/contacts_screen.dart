@@ -7,6 +7,8 @@ import '../providers/contacts_provider.dart';
 import '../services/api_client.dart';
 import '../services/guardian_service.dart';
 import '../theme/home_theme.dart';
+import '../widgets/pin.dart';
+import '../widgets/ui.dart';
 
 class ContactsScreen extends StatefulWidget {
   const ContactsScreen({super.key});
@@ -18,12 +20,11 @@ class ContactsScreen extends StatefulWidget {
 class _ContactsScreenState extends State<ContactsScreen> {
   List<GuardianRelationshipSummary> _guardians = [];
   bool _loadingGuardians = true;
-  String? _guardianError;
+  bool _guardiansFailed = false;
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => context.read<ContactsProvider>().load());
     _loadGuardians();
   }
 
@@ -34,296 +35,120 @@ class _ContactsScreenState extends State<ContactsScreen> {
       setState(() {
         _guardians = relationships;
         _loadingGuardians = false;
-        _guardianError = null;
+        _guardiansFailed = false;
       });
-    } catch (e) {
+    } catch (_) {
       if (!mounted) return;
       setState(() {
         _loadingGuardians = false;
-        _guardianError = e is ApiException ? e.message : 'Could not reach the server.';
+        _guardiansFailed = true;
       });
     }
   }
 
-  Future<void> _showInviteGuardianDialog(BuildContext context) async {
-    final phoneController = TextEditingController(text: '+91');
-    final labelController = TextEditingController();
-    String? errorText;
-
-    final invited = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (dialogContext, setDialogState) => AlertDialog(
-          backgroundColor: Colors.white,
-          title: Text('Invite a Guardian', style: HomeText.title()),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                'They need an existing Guardian account on Raksha Thunai to receive this invite.',
-                style: HomeText.caption(),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: phoneController,
-                keyboardType: TextInputType.phone,
-                style: HomeText.body(color: HomeColors.textPrimary),
-                decoration: _lightInput('Guardian phone number'),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: labelController,
-                style: HomeText.body(color: HomeColors.textPrimary),
-                decoration: _lightInput('Label (e.g. Mother) — optional'),
-              ),
-              if (errorText != null) ...[
-                const SizedBox(height: 10),
-                Text(errorText!, style: HomeText.caption(color: HomeColors.sosCrimson)),
-              ],
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext, false),
-              child: Text('Cancel', style: HomeText.body(color: HomeColors.textSecondary)),
-            ),
-            FilledButton(
-              style: FilledButton.styleFrom(backgroundColor: HomeColors.brandIndigo),
-              onPressed: () async {
-                final phone = phoneController.text.trim();
-                if (phone.isEmpty) return;
-                try {
-                  await guardianService.inviteGuardian(
-                    guardianPhoneNumber: phone,
-                    label: labelController.text.trim(),
-                  );
-                  if (dialogContext.mounted) Navigator.pop(dialogContext, true);
-                } catch (e) {
-                  setDialogState(() {
-                    errorText = e is ApiException ? e.message : 'Could not reach the server.';
-                  });
-                }
-              },
-              child: const Text('Send invite'),
-            ),
-          ],
-        ),
-      ),
-    );
-
-    if (invited == true) await _loadGuardians();
-  }
-
-  InputDecoration _lightInput(String label) => InputDecoration(
-        labelText: label,
-        labelStyle: HomeText.body(),
-        filled: true,
-        fillColor: HomeColors.appBg,
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: const BorderSide(color: HomeColors.brandIndigo, width: 1.5),
-        ),
+  Future<void> _addContact() => Navigator.of(context).push(
+        MaterialPageRoute<void>(builder: (_) => const _AddContactScreen()),
       );
 
-  Future<void> _showAddDialog(BuildContext context) async {
-    final nameController = TextEditingController();
-    final phoneController = TextEditingController();
-    final relationshipController = TextEditingController(text: 'Family');
-
-    final result = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        backgroundColor: Colors.white,
-        title: Text('Add trusted contact', style: HomeText.title()),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: nameController,
-              style: HomeText.body(color: HomeColors.textPrimary),
-              decoration: _lightInput('Name'),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: phoneController,
-              keyboardType: TextInputType.phone,
-              style: HomeText.body(color: HomeColors.textPrimary),
-              decoration: _lightInput('Phone number'),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: relationshipController,
-              style: HomeText.body(color: HomeColors.textPrimary),
-              decoration: _lightInput('Relationship'),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: Text('Cancel', style: HomeText.body(color: HomeColors.textSecondary)),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: HomeColors.brandIndigo),
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('Add'),
-          ),
-        ],
-      ),
+  Future<void> _inviteGuardian() async {
+    final alreadyConnected = await Navigator.of(context).push(
+      MaterialPageRoute<bool>(builder: (_) => const _InviteGuardianScreen()),
     );
+    if (alreadyConnected == null) return;
+    if (alreadyConnected && mounted) showMessage(context, 'They are already your guardian.');
+    await _loadGuardians();
+  }
 
-    if (result == true && nameController.text.trim().isNotEmpty && phoneController.text.trim().isNotEmpty) {
-      if (context.mounted) {
-        await context.read<ContactsProvider>().addContact(
-              name: nameController.text.trim(),
-              phone: phoneController.text.trim(),
-              relationship: relationshipController.text.trim().isEmpty
-                  ? 'Contact'
-                  : relationshipController.text.trim(),
-            );
-      }
+  Future<void> _removeContact(TrustedContact contact) async {
+    final provider = context.read<ContactsProvider>();
+    final confirmed = await confirmWithPin(
+      context,
+      title: 'Remove ${contact.name}?',
+      message: 'They will no longer be messaged when you start an SOS.',
+      confirmLabel: 'Remove',
+      confirmColor: HomeColors.sosCrimson,
+    );
+    if (confirmed) await provider.removeContact(contact.id);
+  }
+
+  Future<void> _removeGuardian(GuardianRelationshipSummary guardian) async {
+    final confirmed = await confirmWithPin(
+      context,
+      title: 'Remove ${guardian.name}?',
+      message: "They will no longer see your SOS or your location. The app won't tell them.",
+      confirmLabel: 'Remove',
+      confirmColor: HomeColors.sosCrimson,
+    );
+    if (!confirmed) return;
+    try {
+      await guardianService.removeGuardian(guardian.relationshipId);
+    } on ApiException catch (e) {
+      // 404: already gone, which is what she wanted.
+      if (e.statusCode != 404) return _notRemoved(guardian);
+    } catch (_) {
+      return _notRemoved(guardian);
     }
+    if (!mounted) return;
+    setState(() => _guardians = [..._guardians.where((g) => g.relationshipId != guardian.relationshipId)]);
+  }
+
+  void _notRemoved(GuardianRelationshipSummary guardian) {
+    if (mounted) showMessage(context, "Couldn't reach the server. ${guardian.name} is still your guardian.");
   }
 
   @override
   Widget build(BuildContext context) {
     final contacts = context.watch<ContactsProvider>().contacts;
+    final pushed = Navigator.of(context).canPop();
 
     return Scaffold(
-      backgroundColor: HomeColors.appBg,
-      appBar: AppBar(
-        backgroundColor: HomeColors.appBg,
-        surfaceTintColor: Colors.transparent,
-        elevation: 0,
-        iconTheme: const IconThemeData(color: HomeColors.textPrimary),
-        title: Text('Safety Circle', style: HomeText.title()),
-      ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: () => _showAddDialog(context),
-        backgroundColor: HomeColors.brandIndigo,
-        foregroundColor: Colors.white,
-        child: const Icon(Icons.add),
-      ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(20, 20, 20, 24),
+      appBar: AppBar(title: const Text('Contacts'), titleSpacing: pushed ? 0 : null),
+      body: Column(
         children: [
-          Row(
-            children: [
-              Text('APP GUARDIANS', style: HomeText.eyebrow()),
-              const Spacer(),
-              TextButton.icon(
-                onPressed: () => _showInviteGuardianDialog(context),
-                icon: const Icon(Icons.person_add_alt_1_outlined, size: 16),
-                label: const Text('Invite'),
-                style: TextButton.styleFrom(foregroundColor: HomeColors.brandIndigo, padding: EdgeInsets.zero),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          if (_loadingGuardians)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 12),
-              child: Center(child: CircularProgressIndicator(color: HomeColors.brandIndigo)),
-            )
-          else if (_guardianError != null)
-            Text(_guardianError!, style: HomeText.caption(color: HomeColors.sosCrimson))
-          else if (_guardians.isEmpty)
-            Text(
-              'No guardians linked yet. Invite someone with a Guardian account to see your SOS alerts live.',
-              style: HomeText.body(),
-            )
-          else
-            for (final guardian in _guardians) ...[
-              _GuardianTile(guardian: guardian),
-              const SizedBox(height: 10),
-            ],
-          const SizedBox(height: 24),
-          Text('TRUSTED CONTACTS', style: HomeText.eyebrow()),
-          const SizedBox(height: 10),
-          if (contacts.isEmpty)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 12),
-              child: Text(
-                'No trusted contacts yet. Add the people who should be alerted during an emergency.',
-                style: HomeText.body(),
-              ),
-            )
-          else
-            for (final contact in contacts) ...[
-              _ContactTile(contact: contact),
-              const SizedBox(height: 10),
-            ],
-        ],
-      ),
-    );
-  }
-}
-
-class _GuardianTile extends StatelessWidget {
-  final GuardianRelationshipSummary guardian;
-  const _GuardianTile({required this.guardian});
-
-  Color _statusColor() {
-    switch (guardian.status) {
-      case 'ACTIVE':
-        return HomeColors.statusGreen;
-      case 'REVOKED':
-        return HomeColors.textSecondary;
-      default:
-        return HomeColors.caution;
-    }
-  }
-
-  String _statusLabel() {
-    switch (guardian.status) {
-      case 'ACTIVE':
-        return 'Connected';
-      case 'REVOKED':
-        return 'Declined';
-      default:
-        return 'Invite sent';
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: HomeColors.cardBorder),
-      ),
-      child: Row(
-        children: [
-          CircleAvatar(
-            backgroundColor: HomeColors.brandTeal.withValues(alpha: 0.12),
-            child: const Icon(Icons.shield_outlined, color: HomeColors.brandTeal, size: 18),
-          ),
-          const SizedBox(width: 12),
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+            child: ListView(
+              padding: const EdgeInsets.only(bottom: 16),
               children: [
-                Text(
-                  guardian.label?.isNotEmpty == true ? guardian.label! : guardian.guardianPhoneNumber,
-                  style: HomeText.cardTitle(),
+                const Notice('During an SOS, you can message these people with your location.'),
+                for (final contact in contacts)
+                  InfoRow(
+                    title: contact.name,
+                    detail: '${contact.relationship}, ${contact.phone}',
+                    trailing: IconButton(
+                      tooltip: 'Remove ${contact.name}',
+                      icon: const Icon(Icons.close, color: HomeColors.textSecondary),
+                      onPressed: () => _removeContact(contact),
+                    ),
+                  ),
+                SectionLabel(
+                  'Guardians with the app',
+                  trailing: TextButton(onPressed: _inviteGuardian, child: const Text('Invite')),
                 ),
-                if (guardian.label?.isNotEmpty == true)
-                  Text(guardian.guardianPhoneNumber, style: HomeText.caption()),
+                if (_loadingGuardians)
+                  const Notice('Loading guardians.')
+                else if (_guardiansFailed)
+                  InfoRow(
+                    title: "Couldn't load your guardians",
+                    detail: 'Check your connection and that you are signed in',
+                    onTap: _loadGuardians,
+                    trailing: Text('Try again', style: HomeText.button(color: HomeColors.brandIndigo)),
+                  )
+                else if (_guardians.isEmpty)
+                  const Notice('Guardians see your SOS and live location in their own app.')
+                else
+                  for (final guardian in _guardians)
+                    _GuardianRow(guardian: guardian, onRemove: () => _removeGuardian(guardian)),
               ],
             ),
           ),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-            decoration: BoxDecoration(
-              color: _statusColor().withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Text(
-              _statusLabel(),
-              style: HomeText.caption(color: _statusColor()).copyWith(fontWeight: FontWeight.w700),
+          SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(pageMargin, 8, pageMargin, 12),
+              child: SizedBox(
+                width: double.infinity,
+                child: FilledButton(onPressed: _addContact, child: const Text('Add contact')),
+              ),
             ),
           ),
         ],
@@ -332,38 +157,177 @@ class _GuardianTile extends StatelessWidget {
   }
 }
 
-class _ContactTile extends StatelessWidget {
-  final TrustedContact contact;
-  const _ContactTile({required this.contact});
+class _GuardianRow extends StatelessWidget {
+  final GuardianRelationshipSummary guardian;
+  final VoidCallback onRemove;
+  const _GuardianRow({required this.guardian, required this.onRemove});
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: HomeColors.cardBorder),
-        boxShadow: [
-          BoxShadow(color: Colors.black.withValues(alpha: 0.03), blurRadius: 20, offset: const Offset(0, 4)),
+    final (status, color) = switch (guardian.status) {
+      'ACTIVE' => ('Connected', HomeColors.statusGreen),
+      'REVOKED' => ('Declined', HomeColors.textSecondary),
+      _ => ('Invite sent', HomeColors.caution),
+    };
+    return InfoRow(
+      icon: Icons.shield_outlined,
+      title: guardian.name,
+      detail: guardian.name == guardian.guardianPhoneNumber ? null : guardian.guardianPhoneNumber,
+      trailing: Row(
+        children: [
+          Text(status, style: HomeText.section(color: color)),
+          IconButton(
+            tooltip: 'Remove ${guardian.name}',
+            icon: const Icon(Icons.close, color: HomeColors.textSecondary),
+            onPressed: onRemove,
+          ),
         ],
       ),
-      child: ListTile(
-        contentPadding: EdgeInsets.zero,
-        leading: CircleAvatar(
-          backgroundColor: HomeColors.brandIndigo.withValues(alpha: 0.1),
-          child: Text(
-            contact.name.isNotEmpty ? contact.name[0].toUpperCase() : '?',
-            style: HomeText.cardTitle(color: HomeColors.brandIndigo).copyWith(fontSize: 17),
-          ),
+    );
+  }
+}
+
+class _AddContactScreen extends StatefulWidget {
+  const _AddContactScreen();
+
+  @override
+  State<_AddContactScreen> createState() => _AddContactScreenState();
+}
+
+class _AddContactScreenState extends State<_AddContactScreen> {
+  final _name = TextEditingController();
+  final _phone = TextEditingController();
+  final _relationship = TextEditingController();
+  String? _error;
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _phone.dispose();
+    _relationship.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    final name = _name.text.trim();
+    final phone = _phone.text.trim();
+    if (name.isEmpty || phone.isEmpty) {
+      setState(() => _error = 'Enter a name and a phone number.');
+      return;
+    }
+    final relationship = _relationship.text.trim();
+    final navigator = Navigator.of(context);
+    await context.read<ContactsProvider>().addContact(
+          name: name,
+          phone: phone,
+          relationship: relationship.isEmpty ? 'Contact' : relationship,
+        );
+    navigator.pop();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FormPage(
+      title: 'Add contact',
+      intro: 'Choose someone who will answer quickly.',
+      error: _error,
+      submitLabel: 'Add contact',
+      onSubmit: _save,
+      fields: [
+        TextField(
+          controller: _name,
+          autofocus: true,
+          textCapitalization: TextCapitalization.words,
+          textInputAction: TextInputAction.next,
+          style: HomeText.rowTitle(),
+          decoration: const InputDecoration(labelText: 'Name'),
         ),
-        title: Text(contact.name, style: HomeText.cardTitle()),
-        subtitle: Text('${contact.relationship} · ${contact.phone}', style: HomeText.caption()),
-        trailing: IconButton(
-          icon: const Icon(Icons.delete_outline, color: HomeColors.textSecondary),
-          onPressed: () => context.read<ContactsProvider>().removeContact(contact.id),
+        TextField(
+          controller: _phone,
+          keyboardType: TextInputType.phone,
+          textInputAction: TextInputAction.next,
+          style: HomeText.rowTitle(),
+          decoration: const InputDecoration(labelText: 'Phone number'),
         ),
-      ),
+        TextField(
+          controller: _relationship,
+          textCapitalization: TextCapitalization.sentences,
+          onSubmitted: (_) => _save(),
+          style: HomeText.rowTitle(),
+          decoration: const InputDecoration(labelText: 'Relationship (optional)'),
+        ),
+      ],
+    );
+  }
+}
+
+class _InviteGuardianScreen extends StatefulWidget {
+  const _InviteGuardianScreen();
+
+  @override
+  State<_InviteGuardianScreen> createState() => _InviteGuardianScreenState();
+}
+
+class _InviteGuardianScreenState extends State<_InviteGuardianScreen> {
+  final _phone = TextEditingController(text: '+91');
+  final _label = TextEditingController();
+  bool _sending = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _phone.dispose();
+    _label.dispose();
+    super.dispose();
+  }
+
+  Future<void> _send() async {
+    final phone = _phone.text.trim();
+    if (phone.length < 8) {
+      setState(() => _error = "Enter the guardian's phone number with country code.");
+      return;
+    }
+    setState(() {
+      _sending = true;
+      _error = null;
+    });
+    final navigator = Navigator.of(context);
+    try {
+      final alreadyConnected =
+          await guardianService.inviteGuardian(guardianPhoneNumber: phone, label: _label.text.trim());
+      if (mounted) navigator.pop(alreadyConnected);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _sending = false;
+        _error = e is ApiException ? e.message : "Couldn't reach the server. Check your connection and try again.";
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FormPage(
+      title: 'Invite a guardian',
+      intro: 'They need a guardian account on Raksha Thunai to receive this.',
+      error: _error,
+      submitLabel: _sending ? 'Sending invite' : 'Send invite',
+      onSubmit: _sending ? null : _send,
+      fields: [
+        TextField(
+          controller: _phone,
+          keyboardType: TextInputType.phone,
+          textInputAction: TextInputAction.next,
+          style: HomeText.rowTitle(),
+          decoration: const InputDecoration(labelText: 'Phone number'),
+        ),
+        TextField(
+          controller: _label,
+          textCapitalization: TextCapitalization.sentences,
+          style: HomeText.rowTitle(),
+          decoration: const InputDecoration(labelText: 'What you call them (optional)'),
+        ),
+      ],
     );
   }
 }
