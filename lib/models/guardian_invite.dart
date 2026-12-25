@@ -32,6 +32,9 @@ class GuardianRelationshipSummary {
   final String guardianPhoneNumber;
   final DateTime createdAt;
 
+  /// What she calls them, or else their number.
+  String get name => label == null || label!.isEmpty ? guardianPhoneNumber : label!;
+
   const GuardianRelationshipSummary({
     required this.relationshipId,
     required this.status,

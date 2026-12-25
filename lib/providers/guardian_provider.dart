@@ -1,9 +1,10 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 
 import '../models/guardian_alert.dart';
 import '../models/guardian_invite.dart';
+import '../models/guardian_response.dart';
 import '../services/guardian_service.dart';
 
 /// Drives the Guardian dashboard: pending invites and live alerts, kept
@@ -16,82 +17,128 @@ import '../services/guardian_service.dart';
 class GuardianProvider extends ChangeNotifier {
   static const _pollInterval = Duration(seconds: 8);
 
+  /// Long enough for one lost poll, which is normal on a phone network.
+  static const _staleAfter = Duration(seconds: 20);
+
   List<GuardianInvite> _invites = [];
   List<GuardianAlert> _alerts = [];
+  List<EndedAlert> _ended = [];
   bool _loading = true;
-  String? _error;
+  bool _connected = true;
+  DateTime? _checkedAt;
   Timer? _pollTimer;
+  Timer? _staleTimer;
+  AppLifecycleListener? _lifecycle;
+  bool _disposed = false;
 
   List<GuardianInvite> get invites => List.unmodifiable(_invites);
   List<GuardianAlert> get alerts => List.unmodifiable(_alerts);
+  List<EndedAlert> get ended => List.unmodifiable(_ended);
+
+  /// No answer has come back yet, so nothing can be said either way.
   bool get loading => _loading;
-  String? get error => _error;
+
+  /// False means what is on screen may be out of date.
+  bool get connected => _connected;
+  DateTime? get checkedAt => _checkedAt;
 
   void start() {
-    unawaited(refresh());
-    _pollTimer?.cancel();
-    _pollTimer = Timer.periodic(_pollInterval, (_) => refresh());
+    _checkAgain();
+    _pollTimer = Timer.periodic(_pollInterval, (_) {
+      refresh();
+      // Keeps "2 min ago" moving even while nothing is getting through.
+      notifyListeners();
+    });
+    // While the app was in the background nothing was checked, so what it
+    // last showed may be hours old.
+    _lifecycle = AppLifecycleListener(onResume: _checkAgain);
   }
 
+  void _checkAgain() {
+    _loading = true;
+    _connected = true;
+    _restartStaleTimer();
+    notifyListeners();
+    unawaited(refresh());
+  }
+
+  void _restartStaleTimer() {
+    _staleTimer?.cancel();
+    _staleTimer = Timer(_staleAfter, () {
+      _loading = false;
+      _connected = false;
+      notifyListeners();
+    });
+  }
+
+  /// Replies can arrive in a different order than they were asked for. Only
+  /// one that was asked for after the last one shown may replace it.
+  int _requests = 0;
+  int _oldestUsable = 1;
+
   Future<void> refresh() async {
+    final request = ++_requests;
+    unawaited(_refreshInvites());
     try {
-      final results = await Future.wait([
-        guardianService.fetchPendingInvites(),
-        guardianService.fetchAlerts(),
-      ]);
-      _invites = results[0] as List<GuardianInvite>;
-      _alerts = results[1] as List<GuardianAlert>;
-      _error = null;
-    } catch (e) {
-      // Keep showing the last-known good state through a transient
-      // failure — only surface the error if we have nothing else to show.
-      if (_alerts.isEmpty && _invites.isEmpty) {
-        _error = 'Could not reach the server: $e';
+      final feed = await guardianService.fetchAlerts();
+      if (_disposed || request < _oldestUsable) return;
+      _oldestUsable = request + 1;
+      _alerts = feed.alerts;
+      _ended = feed.ended;
+      _checkedAt = DateTime.now();
+      _loading = false;
+      _connected = true;
+      _restartStaleTimer();
+    } catch (error) {
+      debugPrint('Alerts not checked: $error');
+      if (_loading && request >= _oldestUsable) {
+        _loading = false;
+        _connected = false;
       }
     }
-    _loading = false;
     notifyListeners();
+  }
+
+  /// Apart from alerts, so that trouble with one can't hold back the other.
+  Future<void> _refreshInvites() async {
+    try {
+      _invites = await guardianService.fetchPendingInvites();
+      notifyListeners();
+    } catch (_) {
+      // Tried again at the next poll. Alerts say whether we're connected.
+    }
   }
 
   Future<void> respondToInvite(String relationshipId, {required bool accept}) async {
     await guardianService.respondToInvite(relationshipId, accept: accept);
-    _invites.removeWhere((i) => i.relationshipId == relationshipId);
+    _invites = [..._invites.where((i) => i.relationshipId != relationshipId)];
     notifyListeners();
     unawaited(refresh());
   }
 
-  Future<void> acknowledge(String incidentId) => _actOnAlert(
-        incidentId,
-        () => guardianService.acknowledgeAlert(incidentId),
-      );
-
-  Future<void> markResponding(String incidentId) => _actOnAlert(
-        incidentId,
-        () => guardianService.markResponding(incidentId),
-      );
-
-  Future<void> resolve(String incidentId) => _actOnAlert(
-        incidentId,
-        () => guardianService.resolveAlert(incidentId),
-        removeOnSuccess: true,
-      );
-
-  Future<void> _actOnAlert(
-    String incidentId,
-    Future<void> Function() action, {
-    bool removeOnSuccess = false,
-  }) async {
-    await action();
-    if (removeOnSuccess) {
-      _alerts.removeWhere((a) => a.incidentId == incidentId);
+  Future<void> respond(String incidentId, GuardianResponse response) async {
+    try {
+      await guardianService.respondToAlert(incidentId, response);
+      // Anything already on its way was asked for before this answer.
+      _oldestUsable = _requests + 1;
+      _alerts = [for (final a in _alerts) a.incidentId == incidentId ? a.answered(response) : a];
       notifyListeners();
+    } finally {
+      unawaited(refresh());
     }
-    unawaited(refresh());
+  }
+
+  @override
+  void notifyListeners() {
+    if (!_disposed) super.notifyListeners();
   }
 
   @override
   void dispose() {
+    _disposed = true;
     _pollTimer?.cancel();
+    _staleTimer?.cancel();
+    _lifecycle?.dispose();
     super.dispose();
   }
 }
