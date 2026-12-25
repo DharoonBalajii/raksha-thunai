@@ -1,63 +1,61 @@
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
 
-/// The app-wide light "personal companion" palette — warm cream
-/// background, indigo/teal accents, crimson reserved for danger/SOS.
+/// The app-wide palette. White surfaces and ink text; red is reserved for
+/// SOS and live danger so it always means the same thing. Every text color
+/// here passes WCAG AA on white.
 class HomeColors {
   HomeColors._();
 
-  static const appBg = Color(0xFFF8F7F4);
-  static const cardBorder = Color(0xFFEFECE6);
-  static const textPrimary = Color(0xFF1E2935);
-  static const textSecondary = Color(0xFF6B7280);
-  static const brandIndigo = Color(0xFF273C5A);
-  static const brandTeal = Color(0xFF4E8B82);
-  static const statusGreen = Color(0xFF5B9B72);
-  static const caution = Color(0xFFC98A3F);
-  static const sosCrimson = Color(0xFFC94C5B);
-  static const sosCrimsonDark = Color(0xFFB53D4C);
-  static const inactiveNav = Color(0xFF9CA3AF);
+  static const appBg = Color(0xFFFFFFFF);
+  static const surface = Color(0xFFF3F5F8);
+  static const cardBorder = Color(0xFFDFE4EA);
+  static const textPrimary = Color(0xFF111C2B);
+  static const textSecondary = Color(0xFF55606E);
+  static const brandIndigo = Color(0xFF1F3A5F);
+  static const statusGreen = Color(0xFF1B7F4B);
+  static const caution = Color(0xFF8F5400);
+  static const sosCrimson = Color(0xFFC8102E);
+  static const sosCrimsonDark = Color(0xFF8E0B20);
+
+  // For screens that have not moved to the new look yet.
+  static const brandTeal = brandIndigo;
+  static const inactiveNav = textSecondary;
 }
 
+/// Uses the phone's own font: nothing to download or decode before the first
+/// frame, and Tamil, Hindi and every other script render natively.
 class HomeText {
   HomeText._();
 
-  static TextStyle _base({
-    required double size,
-    required FontWeight weight,
-    Color color = HomeColors.textPrimary,
-    double? letterSpacing,
-    double? height,
-  }) =>
-      GoogleFonts.plusJakartaSans(
-        fontSize: size,
-        fontWeight: weight,
-        color: color,
-        letterSpacing: letterSpacing,
-        height: height,
-      );
-
-  static TextStyle greeting({Color color = HomeColors.textPrimary}) =>
-      _base(size: 22, weight: FontWeight.w700, color: color, letterSpacing: -0.3);
+  static TextStyle headline({Color color = HomeColors.textPrimary}) =>
+      TextStyle(fontSize: 26, fontWeight: FontWeight.w700, color: color, height: 1.2, letterSpacing: -0.4);
 
   static TextStyle title({Color color = HomeColors.textPrimary}) =>
-      _base(size: 17, weight: FontWeight.w700, color: color, letterSpacing: -0.2);
+      TextStyle(fontSize: 19, fontWeight: FontWeight.w700, color: color, height: 1.25, letterSpacing: -0.2);
 
-  static TextStyle cardTitle({Color color = HomeColors.textPrimary}) =>
-      _base(size: 15, weight: FontWeight.w600, color: color);
+  static TextStyle rowTitle({Color color = HomeColors.textPrimary}) =>
+      TextStyle(fontSize: 16, fontWeight: FontWeight.w500, color: color, height: 1.3);
+
+  static TextStyle button({Color? color}) =>
+      TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: color, height: 1.2);
 
   static TextStyle body({Color color = HomeColors.textSecondary}) =>
-      _base(size: 13.5, weight: FontWeight.w500, color: color, height: 1.35);
+      TextStyle(fontSize: 15, fontWeight: FontWeight.w400, color: color, height: 1.4);
 
   static TextStyle caption({Color color = HomeColors.textSecondary}) =>
-      _base(size: 12, weight: FontWeight.w500, color: color);
+      TextStyle(fontSize: 14, fontWeight: FontWeight.w400, color: color, height: 1.35);
 
-  static TextStyle eyebrow({Color color = HomeColors.textSecondary}) =>
-      _base(size: 11.5, weight: FontWeight.w700, color: color, letterSpacing: 0.8);
+  static TextStyle section({Color color = HomeColors.textSecondary}) =>
+      TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: color, height: 1.3);
 
-  static TextStyle navLabel({required bool active}) => _base(
-        size: 11,
-        weight: active ? FontWeight.w700 : FontWeight.w500,
-        color: active ? HomeColors.brandIndigo : HomeColors.inactiveNav,
+  static TextStyle navLabel({required bool active}) => TextStyle(
+        fontSize: 12,
+        fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+        color: active ? HomeColors.brandIndigo : HomeColors.textSecondary,
       );
+
+  // For screens that have not moved to the new look yet.
+  static TextStyle greeting({Color color = HomeColors.textPrimary}) => headline(color: color);
+  static TextStyle cardTitle({Color color = HomeColors.textPrimary}) => rowTitle(color: color);
+  static TextStyle eyebrow({Color color = HomeColors.textSecondary}) => section(color: color);
 }
