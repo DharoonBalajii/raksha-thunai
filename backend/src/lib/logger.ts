@@ -5,7 +5,7 @@ import { env } from '../config/env.js';
 // guardrail: even if a caller accidentally logs an object containing one of
 // these keys, pino strips the value before it hits stdout.
 export const logger = pino({
-  level: env.NODE_ENV === 'production' ? 'info' : 'debug',
+  level: env.NODE_ENV === 'production' ? 'info' : env.NODE_ENV === 'test' ? 'silent' : 'debug',
   redact: {
     paths: [
       'otp',

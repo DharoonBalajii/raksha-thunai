@@ -57,6 +57,10 @@ function syntheticClerkIdentifiers(phoneNumber: string): { email: string; usPhon
   };
 }
 
+/// Clerk answered, and said this session is over. Anything else that goes
+/// wrong while refreshing says nothing about the session.
+export class SessionEndedError extends Error {}
+
 export interface ClerkSession {
   clerkUserId: string;
   sessionId: string;
@@ -140,7 +144,7 @@ export class ClerkAuthService {
     const jwt = session?.last_active_token?.jwt;
 
     if (!sessionId || !jwt) {
-      logger.error({ signInBody }, 'clerk: no session/token in ticket sign-in response');
+      logger.error({ hasSession: !!sessionId, hasToken: !!jwt }, 'clerk: no session/token in ticket sign-in response');
       throw new Error('Failed to establish Clerk session');
     }
 
@@ -151,7 +155,8 @@ export class ClerkAuthService {
   /// the same Frontend API the official web SDK calls under the hood for
   /// "session.getToken()" — there is no Backend API equivalent for the
   /// default (non-JWT-template) session token. Throws if the session was
-  /// revoked or expired, which the caller treats as "sign in again".
+  /// revoked or expired — [SessionEndedError] — or, with any other error, if
+  /// Clerk couldn't be asked right now.
   async refreshSessionToken(sessionId: string): Promise<string> {
     const response = await fetch(
       withDevBrowserParam(
@@ -163,8 +168,13 @@ export class ClerkAuthService {
 
     if (!response.ok) {
       const body = await response.text();
-      logger.warn({ status: response.status, body, sessionId }, 'clerk: refresh failed');
-      throw new Error('Session is no longer valid');
+      logger.warn({ status: response.status, body }, 'clerk: refresh failed');
+      const aboutThisServer = body.includes('dev_browser');
+      if (aboutThisServer) cachedDevBrowserJwt = null;
+      const ended = [401, 403, 404, 410, 422].includes(response.status) && !aboutThisServer;
+      throw ended
+        ? new SessionEndedError('Session is no longer valid')
+        : new Error(`Clerk could not refresh the session (${response.status})`);
     }
 
     const { jwt } = (await response.json()) as { jwt: string };

@@ -25,28 +25,18 @@ export async function requireAuth(req: Request, _res: Response, next: NextFuncti
     return;
   }
 
-  // verifyToken rejects (rather than resolving with `.errors`) for some
-  // failure modes — an expired token in particular throws a
-  // TokenVerificationError instead of the documented {data, errors} shape.
-  // Letting that propagate would crash the whole process (an uncaught
-  // rejection outside Express's own try/catch for sync handlers), taking
-  // every other request down with it, so every failure mode here — thrown
-  // or resolved — must end up as a 401, never an unhandled exception.
+  // `verifyToken` resolves with the token's payload itself and throws on any
+  // problem (expired, forged, Clerk's keys unreachable). Every failure must
+  // end as a 401 here: a rejection escaping this function would crash the
+  // process for everyone.
   try {
-    const result = await verifyToken(token, { secretKey: env.CLERK_SECRET_KEY });
-    if (result.errors) {
-      logger.warn({ errors: result.errors }, 'requireAuth: verifyToken returned errors');
-      next(new HttpError(401, 'Invalid or expired token'));
-      return;
-    }
-
-    // @clerk/backend's JwtPayload re-exports through @clerk/shared/types, which
-    // this project's moduleResolution doesn't fully resolve — `sub` is
-    // documented and stable on every Clerk token regardless.
-    req.clerkUserId = (result.data as { sub: string }).sub;
-    next();
+    const { sub } = await verifyToken(token, { secretKey: env.CLERK_SECRET_KEY });
+    if (!sub) throw new Error('Token has no subject');
+    req.clerkUserId = sub;
   } catch (err) {
-    logger.warn({ err }, 'requireAuth: verifyToken threw');
+    logger.warn({ err }, 'requireAuth: token refused');
     next(new HttpError(401, 'Invalid or expired token'));
+    return;
   }
+  next();
 }

@@ -2,8 +2,9 @@ import type { Request, Response } from 'express';
 import type { OtpPurpose } from '@prisma/client';
 import { otpRepository } from '../repositories/otp.repository.js';
 import { userRepository } from '../repositories/user.repository.js';
-import { clerkAuthService } from '../services/clerk-auth.service.js';
+import { clerkAuthService, SessionEndedError } from '../services/clerk-auth.service.js';
 import { sendOtpSchema, verifyOtpSchema, refreshSchema } from '../validation/auth.schemas.js';
+import { env } from '../config/env.js';
 import { HttpError } from '../middleware/error-handler.js';
 import { logger } from '../lib/logger.js';
 
@@ -18,7 +19,16 @@ async function resolvePurpose(phoneNumber: string): Promise<OtpPurpose> {
   return existing ? 'SIGN_IN' : 'SIGN_UP';
 }
 
+/// No SMS provider is wired up, so the only code there is is a fixed one that
+/// everybody knows. Outside development that would let anyone in as anyone.
+function requireSignInCodes() {
+  if (env.ALLOW_TEST_SIGN_IN_CODE) return;
+  logger.error('auth: refused, because no SMS provider is connected and ALLOW_TEST_SIGN_IN_CODE is off');
+  throw new HttpError(503, "This server can't send sign-in codes yet.");
+}
+
 export async function sendOtp(req: Request, res: Response) {
+  requireSignInCodes();
   const { phoneNumber, role } = sendOtpSchema.parse(req.body);
 
   const recentRequests = await otpRepository.countRecentRequests(
@@ -46,6 +56,7 @@ export async function sendOtp(req: Request, res: Response) {
 }
 
 export async function verifyOtp(req: Request, res: Response) {
+  requireSignInCodes();
   const { phoneNumber, role, code } = verifyOtpSchema.parse(req.body);
   const purpose = await resolvePurpose(phoneNumber);
 
@@ -96,8 +107,14 @@ export async function refresh(req: Request, res: Response) {
     const jwt = await clerkAuthService.refreshSessionToken(sessionId);
     res.status(200).json({ jwt });
   } catch (error) {
-    logger.warn({ err: error, sessionId }, 'auth: refresh failed');
-    throw new HttpError(401, 'Session is no longer valid. Sign in again.');
+    // Never the session id: whoever holds one can act as that person.
+    logger.warn({ err: error }, 'auth: refresh failed');
+    // The app signs the person out on a 401, away from their SOS button, so
+    // an outage must never look like one.
+    if (error instanceof SessionEndedError) {
+      throw new HttpError(401, 'Session is no longer valid. Sign in again.');
+    }
+    throw new HttpError(503, 'Could not check your session right now. Try again.');
   }
 }
 
