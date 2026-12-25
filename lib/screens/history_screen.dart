@@ -7,97 +7,47 @@ import '../models/threat_type.dart';
 import '../providers/emergency_provider.dart';
 import '../theme/home_theme.dart';
 import '../widgets/incident_timeline.dart';
+import '../widgets/ui.dart';
 
-class HistoryScreen extends StatefulWidget {
-  const HistoryScreen({super.key});
+extension on IncidentStatus {
+  String get label => switch (this) {
+        IncidentStatus.active => 'Not closed',
+        IncidentStatus.resolved => 'Safe',
+        IncidentStatus.cancelled => 'Cancelled',
+      };
 
-  @override
-  State<HistoryScreen> createState() => _HistoryScreenState();
+  Color get color => switch (this) {
+        IncidentStatus.active => HomeColors.sosCrimson,
+        IncidentStatus.resolved => HomeColors.statusGreen,
+        IncidentStatus.cancelled => HomeColors.textSecondary,
+      };
 }
 
-class _HistoryScreenState extends State<HistoryScreen> {
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => context.read<EmergencyProvider>().restore());
-  }
+String _when(EmergencyIncident incident) =>
+    DateFormat("d MMM, h:mm a").format(incident.startTime.toLocal());
 
-  Color _statusColor(IncidentStatus status) {
-    switch (status) {
-      case IncidentStatus.active:
-        return HomeColors.sosCrimson;
-      case IncidentStatus.resolved:
-        return HomeColors.statusGreen;
-      case IncidentStatus.cancelled:
-        return HomeColors.textSecondary;
-    }
-  }
+class HistoryScreen extends StatelessWidget {
+  const HistoryScreen({super.key});
 
   @override
   Widget build(BuildContext context) {
     final history = context.watch<EmergencyProvider>().history;
 
     return Scaffold(
-      backgroundColor: HomeColors.appBg,
-      appBar: AppBar(
-        backgroundColor: HomeColors.appBg,
-        surfaceTintColor: Colors.transparent,
-        elevation: 0,
-        iconTheme: const IconThemeData(color: HomeColors.textPrimary),
-        title: Text('Activity', style: HomeText.title()),
-      ),
+      appBar: AppBar(title: const Text('Activity')),
       body: history.isEmpty
-          ? Center(
-              child: Text('No past incidents yet.', style: HomeText.body()),
-            )
-          : ListView.separated(
-              padding: const EdgeInsets.all(20),
+          ? const Notice('No SOS yet. Each one you start is saved here on this phone.')
+          : ListView.builder(
               itemCount: history.length,
-              separatorBuilder: (context, _) => const SizedBox(height: 10),
               itemBuilder: (context, index) {
                 final incident = history[index];
-                return InkWell(
-                  borderRadius: BorderRadius.circular(16),
+                return InfoRow(
+                  icon: incident.threatType.icon,
+                  title: incident.threatType.label,
+                  detail: _when(incident),
+                  trailing: Text(incident.status.label, style: HomeText.section(color: incident.status.color)),
                   onTap: () => Navigator.of(context).push(
                     MaterialPageRoute(builder: (_) => IncidentDetailScreen(incident: incident)),
-                  ),
-                  child: Container(
-                    padding: const EdgeInsets.all(14),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: HomeColors.cardBorder),
-                      boxShadow: [
-                        BoxShadow(color: Colors.black.withValues(alpha: 0.03), blurRadius: 20, offset: const Offset(0, 4)),
-                      ],
-                    ),
-                    child: Row(
-                      children: [
-                        Container(
-                          width: 10,
-                          height: 10,
-                          decoration: BoxDecoration(color: _statusColor(incident.status), shape: BoxShape.circle),
-                        ),
-                        const SizedBox(width: 14),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(incident.threatType.label, style: HomeText.cardTitle()),
-                              const SizedBox(height: 2),
-                              Text(
-                                DateFormat('MMM d, HH:mm').format(incident.startTime.toLocal()),
-                                style: HomeText.caption(),
-                              ),
-                            ],
-                          ),
-                        ),
-                        Text(
-                          incident.status.name.toUpperCase(),
-                          style: HomeText.caption(color: _statusColor(incident.status)).copyWith(fontWeight: FontWeight.w700),
-                        ),
-                      ],
-                    ),
                   ),
                 );
               },
@@ -113,32 +63,16 @@ class IncidentDetailScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: HomeColors.appBg,
-      appBar: AppBar(
-        backgroundColor: HomeColors.appBg,
-        surfaceTintColor: Colors.transparent,
-        elevation: 0,
-        iconTheme: const IconThemeData(color: HomeColors.textPrimary),
-        title: Text(incident.threatType.label, style: HomeText.title()),
-      ),
+      appBar: AppBar(titleSpacing: 0, title: Text(incident.threatType.label)),
       body: ListView(
-        padding: const EdgeInsets.all(20),
+        padding: const EdgeInsets.only(bottom: 24),
         children: [
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: HomeColors.cardBorder),
-            ),
-            child: Text(
-              incident.aiSummary.isNotEmpty ? incident.aiSummary : 'No AI summary for this incident.',
-              style: HomeText.body(color: HomeColors.textPrimary),
-            ),
+          InfoRow(
+            title: _when(incident),
+            trailing: Text(incident.status.label, style: HomeText.section(color: incident.status.color)),
           ),
-          const SizedBox(height: 20),
-          Text('TIMELINE', style: HomeText.eyebrow()),
-          const SizedBox(height: 10),
+          if (incident.aiSummary.isNotEmpty) InfoRow(title: incident.aiSummary),
+          const SectionLabel('Timeline'),
           IncidentTimeline(updates: incident.updates),
         ],
       ),

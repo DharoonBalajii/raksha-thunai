@@ -1,13 +1,13 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../theme/home_theme.dart';
 
-/// The everyday-surface SOS trigger: a satin crimson panel that fills with
-/// a light overlay as you hold it, matching the "personal companion" home
-/// screen's calmer register — [BeaconPulse]'s ringing beacon stays reserved
-/// for the actual live-emergency screen. Same deliberate-gesture safeguard
-/// as the beacon: releasing early cancels harmlessly, nothing fires on tap.
+/// The SOS trigger. Press and hold; the darker fill shows how much longer.
+/// Letting go early cancels, and a plain tap does nothing.
+///
+/// The fill is the only animation in the app, because it carries information.
 class SosHoldButton extends StatefulWidget {
   final VoidCallback onArmed;
   final Duration holdDuration;
@@ -15,7 +15,7 @@ class SosHoldButton extends StatefulWidget {
   const SosHoldButton({
     super.key,
     required this.onArmed,
-    this.holdDuration = const Duration(milliseconds: 2500),
+    this.holdDuration = const Duration(milliseconds: 1500),
   });
 
   @override
@@ -23,120 +23,111 @@ class SosHoldButton extends StatefulWidget {
 }
 
 class _SosHoldButtonState extends State<SosHoldButton> with SingleTickerProviderStateMixin {
-  late final AnimationController _holdController;
+  late final AnimationController _hold;
+  bool _holding = false;
 
   @override
   void initState() {
     super.initState();
-    _holdController = AnimationController(vsync: this, duration: widget.holdDuration)
-      ..addStatusListener((status) {
-        if (status == AnimationStatus.completed) {
-          HapticFeedback.heavyImpact();
-          widget.onArmed();
-          _holdController.reset();
-        }
+    _hold = AnimationController(
+      vsync: this,
+      duration: widget.holdDuration,
+      // By default Flutter shortens animations to 5% when the phone's
+      // "remove animations" setting is on, which would turn this safeguard
+      // into an accidental tap.
+      animationBehavior: AnimationBehavior.preserve,
+    )..addStatusListener((status) {
+        if (status != AnimationStatus.completed) return;
+        HapticFeedback.heavyImpact();
+        _stop();
+        widget.onArmed();
       });
   }
 
   @override
   void dispose() {
-    _holdController.dispose();
+    _hold.dispose();
     super.dispose();
   }
 
   void _start() {
     HapticFeedback.lightImpact();
-    _holdController.forward();
+    setState(() => _holding = true);
+    _hold.forward(from: 0);
   }
 
-  void _cancel() {
-    if (_holdController.status != AnimationStatus.completed) {
-      _holdController.reverse();
-    }
+  void _stop() {
+    _hold.reset();
+    if (_holding) setState(() => _holding = false);
   }
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onLongPressStart: (_) => _start(),
-      onLongPressEnd: (_) => _cancel(),
-      onLongPressCancel: _cancel,
-      child: AnimatedBuilder(
-        animation: _holdController,
-        builder: (context, _) {
-          return Container(
-            width: double.infinity,
-            height: 128,
-            clipBehavior: Clip.antiAlias,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(24),
-              gradient: const LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [HomeColors.sosCrimson, HomeColors.sosCrimsonDark],
-              ),
-              border: Border.all(color: Colors.white.withValues(alpha: 0.25)),
-              boxShadow: [
-                BoxShadow(
-                  color: HomeColors.sosCrimson.withValues(alpha: 0.28),
-                  blurRadius: 24,
-                  offset: const Offset(0, 8),
-                ),
-              ],
-            ),
-            child: Stack(
-              alignment: Alignment.center,
-              children: [
-                // Satin inner-rim sheen.
-                Positioned.fill(
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [Colors.white.withValues(alpha: 0.15), Colors.transparent],
-                      ),
-                    ),
-                  ),
-                ),
-                // Hold-progress fill, wiping in from the left.
-                Positioned.fill(
-                  child: FractionallySizedBox(
-                    alignment: Alignment.centerLeft,
-                    widthFactor: _holdController.value,
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.2)),
-                    ),
-                  ),
-                ),
-                Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(
-                      width: 36,
-                      height: 36,
-                      margin: const EdgeInsets.only(bottom: 4),
-                      decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.15),
-                        shape: BoxShape.circle,
-                      ),
-                      child: const Icon(Icons.emergency_rounded, color: Colors.white, size: 22),
-                    ),
-                    Text(
-                      'EMERGENCY SOS',
-                      style: HomeText.title(color: Colors.white).copyWith(letterSpacing: 1.2),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      'Press and hold for help',
-                      style: HomeText.body(color: Colors.white.withValues(alpha: 0.9)),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          );
+    return Semantics(
+      button: true,
+      label: 'SOS',
+      onLongPressHint: 'start an emergency',
+      onLongPress: widget.onArmed,
+      excludeSemantics: true,
+      child: RawGestureDetector(
+        excludeFromSemantics: true,
+        gestures: {
+          // Claims the touch almost at once instead of after the usual 500 ms,
+          // and once claimed a shaking or sliding finger can't cancel it.
+          LongPressGestureRecognizer: GestureRecognizerFactoryWithHandlers<LongPressGestureRecognizer>(
+            () => LongPressGestureRecognizer(duration: const Duration(milliseconds: 40), debugOwner: this),
+            (recognizer) => recognizer
+              ..onLongPressStart = ((_) => _start())
+              ..onLongPressEnd = ((_) => _stop())
+              ..onLongPressCancel = _stop,
+          ),
         },
+        child: RepaintBoundary(
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(16),
+            child: ColoredBox(
+              color: HomeColors.sosCrimson,
+              child: Stack(
+                children: [
+                  Positioned.fill(
+                    child: AnimatedBuilder(
+                      animation: _hold,
+                      builder: (context, child) => FractionallySizedBox(
+                        alignment: Alignment.centerLeft,
+                        widthFactor: _hold.value,
+                        child: child,
+                      ),
+                      child: const ColoredBox(color: HomeColors.sosCrimsonDark),
+                    ),
+                  ),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 116, minWidth: double.infinity),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        const Text(
+                          'SOS',
+                          style: TextStyle(
+                            fontSize: 40,
+                            fontWeight: FontWeight.w800,
+                            color: Colors.white,
+                            height: 1.1,
+                            letterSpacing: 1,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          _holding ? 'Keep holding' : 'Press and hold',
+                          style: HomeText.button(color: Colors.white),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }

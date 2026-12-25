@@ -16,10 +16,6 @@ class HomeColors {
   static const caution = Color(0xFF8F5400);
   static const sosCrimson = Color(0xFFC8102E);
   static const sosCrimsonDark = Color(0xFF8E0B20);
-
-  // For screens that have not moved to the new look yet.
-  static const brandTeal = brandIndigo;
-  static const inactiveNav = textSecondary;
 }
 
 /// Uses the phone's own font: nothing to download or decode before the first
@@ -53,9 +49,4 @@ class HomeText {
         fontWeight: active ? FontWeight.w700 : FontWeight.w500,
         color: active ? HomeColors.brandIndigo : HomeColors.textSecondary,
       );
-
-  // For screens that have not moved to the new look yet.
-  static TextStyle greeting({Color color = HomeColors.textPrimary}) => headline(color: color);
-  static TextStyle cardTitle({Color color = HomeColors.textPrimary}) => rowTitle(color: color);
-  static TextStyle eyebrow({Color color = HomeColors.textSecondary}) => section(color: color);
 }
