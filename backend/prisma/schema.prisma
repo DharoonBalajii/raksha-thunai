@@ -67,6 +67,7 @@ model GuardianProfile {
   updatedAt   DateTime @updatedAt
 
   relationships GuardianRelationship[] @relation("GuardianRelationships")
+  responses     IncidentResponse[]
 }
 
 /// Explicit, per-pair authorization. A Guardian only ever sees a Protected
@@ -101,9 +102,9 @@ model EmergencyContact {
 }
 
 enum IncidentStatus {
-  ACTIVE        // reported, no guardian has acted on it yet
-  ACKNOWLEDGED  // a guardian has seen it and confirmed they're aware
-  RESPONDING    // a guardian is actively on the way / handling it
+  ACTIVE        // live; what guardians say about it is in IncidentResponse
+  ACKNOWLEDGED  // no longer written; older rows with it are still live
+  RESPONDING    // no longer written; older rows with it are still live
   RESOLVED      // the protected user confirmed they're safe
   CANCELLED     // the protected user cancelled a mistaken trigger
 }
@@ -121,13 +122,38 @@ model Incident {
   latitude         Float?
   longitude        Float?
   locationAt       DateTime?
+  /// How far out the position may be, in meters.
+  locationAccuracy Float?
   batteryPercent   Int?
-  respondedByGuardianId String?
+  respondedByGuardianId String?     // no longer written, see IncidentResponse
+  lastContactAt    DateTime        @default(now()) // her phone last reported in, by the server's clock
   createdAt        DateTime        @default(now())
   updatedAt        DateTime        @updatedAt
   resolvedAt       DateTime?
 
+  responses        IncidentResponse[]
+
   @@index([protectedUserId, status])
+}
+
+enum GuardianResponse {
+  SEEN        // knows about it
+  ON_THE_WAY
+  SAFE        // believes she is safe; only she can end the SOS
+}
+
+/// What one guardian last said about one SOS. A row each, so that nobody's
+/// answer replaces anybody else's.
+model IncidentResponse {
+  id         String           @id @default(uuid())
+  incidentId String
+  incident   Incident         @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+  guardianId String
+  guardian   GuardianProfile  @relation(fields: [guardianId], references: [id], onDelete: Cascade)
+  response   GuardianResponse
+  updatedAt  DateTime         @updatedAt
+
+  @@unique([incidentId, guardianId])
 }
 
 /// Server-side OTP request state for the MSG91 flow. MSG91 itself generates,
