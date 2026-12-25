@@ -32,6 +32,11 @@
 	<string>Your location is shared with your trusted contacts during an emergency.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Your voice is used to understand what's happening during an emergency.</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>location</string>
+		<string>audio</string>
+	</array>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
