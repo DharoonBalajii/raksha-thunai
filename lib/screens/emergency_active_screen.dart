@@ -678,7 +678,7 @@ class _SafeZonesCard extends StatelessWidget {
                       children: [
                         Icon(_iconFor(place.type), size: 18, color: HomeColors.textSecondary),
                         const SizedBox(width: 10),
-                        Expanded(child: Text(place.name, style: HomeText.body(color: HomeColors.textPrimary))),
+                        Expanded(child: Text(place.title, style: HomeText.body(color: HomeColors.textPrimary))),
                         Text(place.distanceLabel, style: HomeText.caption()),
                       ],
                     ),

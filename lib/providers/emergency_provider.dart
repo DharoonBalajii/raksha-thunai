@@ -171,10 +171,11 @@ class EmergencyProvider extends ChangeNotifier {
       return;
     }
     _safePlacesLookupFailed = false;
-    _safePlaces = await _safeZoneService.findNearbySafePlaces(
+    final found = await _safeZoneService.findNearbySafePlaces(
       latitude: location.latitude,
       longitude: location.longitude,
     );
+    _safePlaces = found?.places ?? _safePlaces;
     notifyListeners();
   }
 
