@@ -34,7 +34,7 @@ class _AiWomenSafetyAppState extends State<AiWomenSafetyApp> {
   @override
   void initState() {
     super.initState();
-    _emergencyProvider = EmergencyProvider()..loadHistory();
+    _emergencyProvider = EmergencyProvider()..restore();
     _authProvider = AuthProvider()..restoreSession();
     WidgetsBinding.instance.addPostFrameCallback((_) => _initQuickActions());
   }

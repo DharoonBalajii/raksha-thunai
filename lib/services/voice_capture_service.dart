@@ -12,9 +12,20 @@ import 'package:record/record.dart';
 class VoiceCaptureService {
   final AudioRecorder _recorder = AudioRecorder();
 
-  Future<bool> hasPermission() async {
+  /// Remembered because the plugin can only ask while the app has a screen:
+  /// swiped away during an SOS, it would answer no. (Android ends the app if
+  /// the permission is ever taken back.)
+  bool _allowed = false;
+
+  static const _prefix = 'sos_clip_';
+
+  /// The clip being recorded right now.
+  String? _path;
+
+  /// Pass `request: false` to check without showing the system prompt.
+  Future<bool> hasPermission({bool request = true}) async {
     try {
-      return await _recorder.hasPermission();
+      return await _recorder.hasPermission(request: request);
     } catch (_) {
       return false;
     }
@@ -23,9 +34,10 @@ class VoiceCaptureService {
   Future<void> startRecording() async {
     if (kIsWeb) return;
     try {
-      if (!await hasPermission()) return;
+      _allowed = _allowed || await hasPermission();
+      if (!_allowed) return;
       final dir = await getTemporaryDirectory();
-      final path = '${dir.path}/sos_clip_${DateTime.now().millisecondsSinceEpoch}.m4a';
+      final path = _path = '${dir.path}/$_prefix${DateTime.now().millisecondsSinceEpoch}.m4a';
       await _recorder.start(const RecordConfig(), path: path);
     } catch (_) {
       // No-op: the analysis step reports "no audio captured" when no clip exists.
@@ -43,6 +55,28 @@ class VoiceCaptureService {
       return file.existsSync() ? file : null;
     } catch (_) {
       return null;
+    }
+  }
+
+  /// For as soon as a clip has been used, or turns out not to be needed.
+  void delete(File? clip) {
+    try {
+      clip?.deleteSync();
+    } catch (error) {
+      debugPrint('Recording not deleted: $error');
+    }
+  }
+
+  /// Deletes clips that were left behind when the app was killed.
+  Future<void> deleteLeftovers() async {
+    if (kIsWeb) return;
+    try {
+      for (final file in (await getTemporaryDirectory()).listSync()) {
+        final ours = file is File && file.uri.pathSegments.last.startsWith(_prefix);
+        if (ours && file.path != _path) delete(file);
+      }
+    } catch (error) {
+      debugPrint('Old recordings not deleted: $error');
     }
   }
 

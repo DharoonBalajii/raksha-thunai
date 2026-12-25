@@ -19,7 +19,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => context.read<EmergencyProvider>().loadHistory());
+    WidgetsBinding.instance.addPostFrameCallback((_) => context.read<EmergencyProvider>().restore());
   }
 
   Color _statusColor(IncidentStatus status) {

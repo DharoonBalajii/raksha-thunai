@@ -63,7 +63,7 @@ class HomeScreen extends StatelessWidget {
             Expanded(
               child: RefreshIndicator(
                 color: HomeColors.brandIndigo,
-                onRefresh: () => context.read<EmergencyProvider>().loadHistory(),
+                onRefresh: () => context.read<EmergencyProvider>().restore(),
                 child: ListView(
                   padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
                   children: [

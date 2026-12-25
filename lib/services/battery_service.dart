@@ -10,7 +10,8 @@ class BatteryService {
   Future<int?> currentLevel() async {
     if (kIsWeb) return null;
     try {
-      return await _battery.batteryLevel;
+      // Never worth holding up an SOS for.
+      return await _battery.batteryLevel.timeout(const Duration(seconds: 1));
     } catch (_) {
       return null;
     }
