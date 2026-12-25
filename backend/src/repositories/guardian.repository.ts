@@ -27,28 +27,28 @@ export class GuardianRepository {
     });
   }
 
-  createPending(params: { protectedUserId: string; guardianId: string; label?: string }) {
-    return prisma.guardianRelationship.upsert({
-      where: {
-        protectedUserId_guardianId: {
-          protectedUserId: params.protectedUserId,
-          guardianId: params.guardianId,
-        },
-      },
-      create: {
-        protectedUserId: params.protectedUserId,
-        guardianId: params.guardianId,
-        label: params.label,
-        status: 'PENDING',
-      },
-      // Re-inviting a previously revoked relationship resets it to pending
-      // rather than silently reactivating it.
-      update: { status: 'PENDING', label: params.label },
+  /// Asks someone to be a guardian. Someone who is already connected stays
+  /// connected: dropping them would mean her next SOS doesn't reach them.
+  /// Someone who declined, or was removed, has to accept again.
+  async invite(params: { protectedUserId: string; guardianId: string; label?: string }) {
+    const relationship = await prisma.guardianRelationship.upsert({
+      where: { protectedUserId_guardianId: { protectedUserId: params.protectedUserId, guardianId: params.guardianId } },
+      create: params,
+      update: { label: params.label },
     });
+    if (relationship.status !== 'REVOKED') return relationship;
+    return prisma.guardianRelationship.update({ where: { id: relationship.id }, data: { status: 'PENDING' } });
   }
 
   setStatus(id: string, status: 'ACTIVE' | 'REVOKED') {
     return prisma.guardianRelationship.update({ where: { id }, data: { status } });
+  }
+
+  /// Takes effect at once, also for an SOS that is already live. Returns
+  /// false if she has no such guardian.
+  async remove(id: string, protectedUserId: string) {
+    const { count } = await prisma.guardianRelationship.deleteMany({ where: { id, protectedUserId } });
+    return count > 0;
   }
 
   /// The set of guardians a Protected User's active SOS alert must reach —

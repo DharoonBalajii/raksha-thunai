@@ -7,7 +7,7 @@ import { HttpError } from '../middleware/error-handler.js';
 async function requireProtectedProfile(clerkUserId: string) {
   const user = await userRepository.findByClerkUserId(clerkUserId);
   if (!user?.protectedProfile) {
-    throw new HttpError(403, 'Only a Protected-role account can invite a guardian');
+    throw new HttpError(403, 'Only a Protected-role account has guardians');
   }
   return user.protectedProfile;
 }
@@ -37,7 +37,7 @@ export async function inviteGuardian(req: Request, res: Response) {
     );
   }
 
-  const relationship = await guardianRepository.createPending({
+  const relationship = await guardianRepository.invite({
     protectedUserId: protectedProfile.id,
     guardianId: guardianUser.guardianProfile.id,
     label,
@@ -58,6 +58,15 @@ export async function listMyRelationships(req: Request, res: Response) {
       createdAt: r.createdAt,
     })),
   });
+}
+
+/// Deliberately doesn't notify the guardian: they may be the danger.
+export async function removeGuardian(req: Request, res: Response) {
+  const protectedProfile = await requireProtectedProfile(req.clerkUserId!);
+  if (!(await guardianRepository.remove(req.params.id!, protectedProfile.id))) {
+    throw new HttpError(404, 'Guardian not found');
+  }
+  res.status(204).send();
 }
 
 export async function listPendingInvites(req: Request, res: Response) {
