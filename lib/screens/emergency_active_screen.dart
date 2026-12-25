@@ -1,70 +1,101 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
-import 'package:flutter_map/flutter_map.dart';
-import 'package:latlong2/latlong.dart' as ll;
+import 'package:flutter/services.dart';
+import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 
 import '../models/emergency_incident.dart';
+import '../models/location_point.dart';
 import '../models/safe_place.dart';
 import '../models/threat_level.dart';
 import '../models/threat_type.dart';
 import '../providers/contacts_provider.dart';
 import '../providers/emergency_provider.dart';
+import '../services/launch_service.dart';
+import '../services/pin_service.dart';
 import '../theme/home_theme.dart';
-import '../widgets/beacon_pulse.dart';
+import '../widgets/guardian_answer_row.dart';
 import '../widgets/incident_timeline.dart';
+import '../widgets/location_block.dart';
+import '../widgets/pin.dart';
+import '../widgets/safe_place_row.dart';
+import '../widgets/ui.dart';
+import 'contacts_screen.dart';
 
-class EmergencyActiveScreen extends StatefulWidget {
-  const EmergencyActiveScreen({super.key});
-
-  @override
-  State<EmergencyActiveScreen> createState() => _EmergencyActiveScreenState();
+/// Starts an SOS if none is live and shows it in the same frame. Nothing
+/// here is awaited, so no permission, GPS or network delay can hold it up.
+/// If the SOS screen is already open, goes back to it.
+void openEmergency(NavigatorState navigator, {ThreatType? type}) {
+  final emergency = navigator.context.read<EmergencyProvider>();
+  if (!emergency.hasActiveIncident) {
+    unawaited(type == null ? emergency.triggerVoiceSOS() : emergency.triggerSilentSOS(type));
+  }
+  final open = _openRoute;
+  if (open != null && open.isActive && open.navigator == navigator) {
+    navigator.popUntil((route) => route == open);
+    return;
+  }
+  navigator.push(_openRoute = PageRouteBuilder<void>(
+    transitionDuration: Duration.zero,
+    reverseTransitionDuration: Duration.zero,
+    pageBuilder: (_, _, _) => const EmergencyActiveScreen(),
+  ));
 }
 
-class _EmergencyActiveScreenState extends State<EmergencyActiveScreen> {
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      context.read<ContactsProvider>().load();
-    });
+Route<void>? _openRoute;
+
+String _time(DateTime time) => DateFormat('h:mm a').format(time.toLocal());
+
+class EmergencyActiveScreen extends StatelessWidget {
+  const EmergencyActiveScreen({super.key});
+
+  Future<void> _end(BuildContext context, {required bool resolved}) async {
+    final emergency = context.read<EmergencyProvider>();
+    final navigator = Navigator.of(context);
+    final title = resolved ? 'Are you safe now?' : 'Cancel this SOS?';
+    final message = resolved
+        ? 'This ends the SOS and stops sharing your location.'
+        : 'Only cancel if it was started by mistake.';
+    final confirmLabel = resolved ? "Yes, I'm safe" : 'Cancel SOS';
+    final confirmColor = resolved ? HomeColors.statusGreen : HomeColors.sosCrimson;
+
+    final bool confirmed;
+    if (emergency.pinNotNeeded) {
+      confirmed = await confirmAction(
+        context,
+        title: title,
+        message: message,
+        confirmLabel: confirmLabel,
+        confirmColor: confirmColor,
+      );
+    } else {
+      final from = emergency.endsWithoutPinFrom;
+      confirmed = await confirmWithPin(
+        context,
+        title: title,
+        message: from == null ? message : '$message Without the PIN, you can do this from ${_time(from)}.',
+        confirmLabel: confirmLabel,
+        confirmColor: confirmColor,
+        onForgot: from == null ? () => _forgotPin(context) : null,
+      );
+    }
+    if (!confirmed) return;
+    navigator.pop();
+    await (resolved ? emergency.resolveIncident() : emergency.cancelIncident());
   }
 
-  Future<void> _confirmEnd(BuildContext context, {required bool resolved}) async {
+  Future<void> _forgotPin(BuildContext context) async {
     final emergency = context.read<EmergencyProvider>();
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        backgroundColor: Colors.white,
-        title: Text(resolved ? 'Mark as resolved?' : 'Cancel emergency?', style: HomeText.title()),
-        content: Text(
-          resolved
-              ? 'This confirms you have reached a safe place. Trusted contacts keep the final update.'
-              : 'Use this only if the SOS was triggered by mistake.',
-          style: HomeText.body(),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: Text('Back', style: HomeText.body(color: HomeColors.textSecondary)),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: resolved ? HomeColors.statusGreen : HomeColors.sosCrimson,
-            ),
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: Text(resolved ? 'Confirm safe' : 'Confirm cancel'),
-          ),
-        ],
-      ),
+    final minutes = EmergencyProvider.forgottenPinWait.inMinutes;
+    final confirmed = await confirmAction(
+      context,
+      title: 'Forgot your PIN?',
+      message: 'In $minutes minutes you can end the SOS without it. Until then it stays on. '
+          'Your guardians will be told, in case it is not you asking.',
+      confirmLabel: 'Start the wait',
     );
-    if (confirmed == true) {
-      if (resolved) {
-        await emergency.resolveIncident();
-      } else {
-        await emergency.cancelIncident();
-      }
-      if (context.mounted) Navigator.of(context).pop();
-    }
+    if (confirmed) emergency.forgotPin();
   }
 
   @override
@@ -73,144 +104,71 @@ class _EmergencyActiveScreenState extends State<EmergencyActiveScreen> {
     final incident = emergency.activeIncident;
 
     if (incident == null) {
-      return const Scaffold(
-        backgroundColor: HomeColors.appBg,
-        body: Center(child: Text('No active incident.')),
-      );
+      return Scaffold(appBar: AppBar(), body: const Notice('This SOS has ended.'));
     }
 
+    final started = _time(incident.startTime);
     return Scaffold(
-      backgroundColor: HomeColors.appBg,
       appBar: AppBar(
-        backgroundColor: HomeColors.appBg,
-        surfaceTintColor: Colors.transparent,
-        elevation: 0,
-        iconTheme: const IconThemeData(color: HomeColors.textPrimary),
-        title: Row(
+        backgroundColor: HomeColors.sosCrimson,
+        foregroundColor: Colors.white,
+        iconTheme: const IconThemeData(color: Colors.white),
+        systemOverlayStyle: SystemUiOverlayStyle.light,
+        titleSpacing: 0,
+        toolbarHeight: 68,
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Container(
-              width: 8,
-              height: 8,
-              margin: const EdgeInsets.only(right: 8),
-              decoration: const BoxDecoration(color: HomeColors.sosCrimson, shape: BoxShape.circle),
+            Text('SOS is active', style: HomeText.title(color: Colors.white)),
+            Text(
+              incident.threatType == ThreatType.unknown
+                  ? 'Started $started'
+                  : '${incident.threatType.label}, started $started',
+              style: HomeText.caption(color: Colors.white),
             ),
-            Text('EMERGENCY ACTIVE', style: HomeText.title()),
           ],
         ),
       ),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
+      body: Column(
         children: [
-          _StatusBanner(incident: incident),
-          if (emergency.pendingCheckIn != null) ...[
-            const SizedBox(height: 16),
-            _CheckInBanner(emergency: emergency),
-          ],
-          const SizedBox(height: 16),
-          _AmbientMonitorCard(emergency: emergency),
-          const SizedBox(height: 16),
-          _MapCard(incident: incident),
-          const SizedBox(height: 16),
-          _ReportInputCard(emergency: emergency),
-          const SizedBox(height: 16),
-          _SafeZonesCard(
-            places: emergency.safePlaces,
-            lookupFailed: emergency.safePlacesLookupFailed,
-            onRefresh: emergency.refreshSafePlaces,
-          ),
-          const SizedBox(height: 16),
-          _ContactsQuickActions(),
-          const SizedBox(height: 16),
-          Text('LIVE INCIDENT TIMELINE', style: HomeText.eyebrow()),
-          const SizedBox(height: 8),
-          IncidentTimeline(updates: incident.updates),
-          const SizedBox(height: 24),
-          Row(
-            children: [
-              Expanded(
-                child: OutlinedButton(
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: HomeColors.textPrimary,
-                    side: const BorderSide(color: HomeColors.cardBorder),
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                  ),
-                  onPressed: () => _confirmEnd(context, resolved: false),
-                  child: const Text('CANCEL'),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: FilledButton(
-                  style: FilledButton.styleFrom(
-                    backgroundColor: HomeColors.statusGreen,
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                  ),
-                  onPressed: () => _confirmEnd(context, resolved: true),
-                  child: const Text("I'M SAFE"),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 24),
-        ],
-      ),
-    );
-  }
-}
-
-Widget _lightCard({required Widget child}) {
-  return Container(
-    width: double.infinity,
-    padding: const EdgeInsets.all(16),
-    decoration: BoxDecoration(
-      color: Colors.white,
-      borderRadius: BorderRadius.circular(20),
-      border: Border.all(color: HomeColors.cardBorder),
-      boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.03), blurRadius: 20, offset: const Offset(0, 4))],
-    ),
-    child: child,
-  );
-}
-
-class _StatusBanner extends StatelessWidget {
-  final EmergencyIncident incident;
-  const _StatusBanner({required this.incident});
-
-  @override
-  Widget build(BuildContext context) {
-    return _lightCard(
-      child: Row(
-        children: [
-          BeaconPulse(
-            size: 56,
-            color: HomeColors.sosCrimson,
-            urgent: true,
-            child: Icon(incident.threatType.icon, color: HomeColors.sosCrimson, size: 22),
-          ),
-          const SizedBox(width: 16),
+          if (emergency.pendingCheckIn != null) _CheckIn(emergency: emergency),
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+            child: ListView(
+              padding: const EdgeInsets.only(bottom: 24),
               children: [
-                Text(incident.threatType.label, style: HomeText.title().copyWith(fontSize: 19)),
-                const SizedBox(height: 4),
-                Text(
-                  incident.aiSummary.isNotEmpty ? incident.aiSummary : 'Awaiting voice context…',
-                  style: HomeText.body(color: HomeColors.textPrimary),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  incident.contactsNotified
-                      ? 'Trusted contacts notified at '
-                          '${TimeOfDay.fromDateTime(incident.contactsNotifiedAt!.toLocal()).format(context)}'
-                      : 'Trusted contacts not yet notified',
-                  style: HomeText.caption(
-                    color: incident.contactsNotified ? HomeColors.statusGreen : HomeColors.textSecondary,
-                  ),
-                ),
+                _PrimaryActions(emergency: emergency),
+                _Status(emergency: emergency, incident: incident),
+                const SectionLabel('Say what is happening'),
+                _ReportInput(emergency: emergency),
+                _SafePlaces(emergency: emergency),
+                const SectionLabel('Timeline'),
+                IncidentTimeline(updates: incident.updates, hideHeard: true),
               ],
+            ),
+          ),
+          const Divider(),
+          SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(pageMargin, 12, pageMargin, 12),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      onPressed: () => _end(context, resolved: false),
+                      child: const Text('Cancel SOS'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: FilledButton(
+                      style: FilledButton.styleFrom(backgroundColor: HomeColors.statusGreen),
+                      onPressed: () => _end(context, resolved: true),
+                      child: const Text("I'm safe"),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ],
@@ -219,62 +177,44 @@ class _StatusBanner extends StatelessWidget {
   }
 }
 
-/// Shown the moment the AI flags something concerning, in place of an
-/// immediate silent escalation. Deliberately hard to miss — this is the
-/// person's chance to say "I'm fine" before the app assumes the opposite.
-class _CheckInBanner extends StatelessWidget {
+/// Pinned above the scroll area so it can't be missed or scrolled past.
+class _CheckIn extends StatelessWidget {
   final EmergencyProvider emergency;
-  const _CheckInBanner({required this.emergency});
+  const _CheckIn({required this.emergency});
 
+  Future<void> _answer(BuildContext context) async {
+    if (await pinService.isSet()) {
+      if (!context.mounted) return;
+      final hers = await askPin(context, title: 'Are you okay?', message: 'Enter your PIN, so we know it is you.');
+      if (!hers) return;
+    }
+    await emergency.confirmSafeFromCheckIn();
+  }
+
+  /// Doesn't say what was heard: whoever said it may be looking.
   @override
   Widget build(BuildContext context) {
-    final seconds = emergency.checkInSecondsRemaining;
-    final reason = emergency.pendingCheckIn?.reason ?? '';
-
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: HomeColors.sosCrimson.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: HomeColors.sosCrimson, width: 1.5),
-      ),
+      color: HomeColors.textPrimary,
+      padding: const EdgeInsets.fromLTRB(pageMargin, 16, pageMargin, 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              BeaconPulse(
-                size: 32,
-                color: HomeColors.sosCrimson,
-                urgent: true,
-                child: const Icon(Icons.priority_high_rounded, color: HomeColors.sosCrimson, size: 18),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text('Are you okay?', style: HomeText.title().copyWith(color: HomeColors.sosCrimson)),
-              ),
-              Text('${seconds}s', style: HomeText.caption(color: HomeColors.sosCrimson).copyWith(fontSize: 16)),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Text('The AI flagged something concerning: $reason', style: HomeText.body(color: HomeColors.textPrimary)),
+          Text('Are you okay?', style: HomeText.headline(color: Colors.white)),
           const SizedBox(height: 4),
           Text(
-            "If you don't respond, your trusted contacts will be notified automatically.",
-            style: HomeText.body(color: HomeColors.textPrimary),
+            'With no answer in ${emergency.checkInSecondsRemaining} seconds, '
+            'a message to your contacts will open.',
+            style: HomeText.body(color: Colors.white),
           ),
           const SizedBox(height: 12),
           SizedBox(
             width: double.infinity,
             child: FilledButton(
-              style: FilledButton.styleFrom(
-                backgroundColor: HomeColors.statusGreen,
-                padding: const EdgeInsets.symmetric(vertical: 14),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-              ),
-              onPressed: emergency.confirmSafeFromCheckIn,
-              child: const Text("I'M SAFE"),
+              style: FilledButton.styleFrom(backgroundColor: HomeColors.statusGreen),
+              onPressed: () => _answer(context),
+              child: const Text("I'm okay"),
             ),
           ),
         ],
@@ -283,152 +223,151 @@ class _CheckInBanner extends StatelessWidget {
   }
 }
 
-/// Runs for the life of the incident with no interaction required — the
-/// point is that a phone owner who can't safely touch their screen still
-/// gets covered. Shows what the AI last overheard only when there's
-/// something to say; otherwise a quiet "listening" state.
-class _AmbientMonitorCard extends StatelessWidget {
+class _PrimaryActions extends StatelessWidget {
   final EmergencyProvider emergency;
-  const _AmbientMonitorCard({required this.emergency});
+  const _PrimaryActions({required this.emergency});
 
   @override
   Widget build(BuildContext context) {
-    final enabled = emergency.isAmbientMonitoringEnabled;
-    final assessing = emergency.isAssessingAmbient;
-    final assessment = emergency.latestAmbientAssessment;
-    // A null level means no real judgment has been made yet (no audio,
-    // no key, a failed request) — it must read as "unknown", never as the
-    // silent-teal "no threat" state, which is itself a real judgment.
-    final level = assessment?.analyzed == true ? assessment!.level : null;
-
-    final dotColor = enabled ? (level?.color ?? HomeColors.textSecondary) : HomeColors.textSecondary;
-    final statusLabel = !enabled
-        ? 'PAUSED'
-        : assessing
-            ? 'LISTENING…'
-            : level == null
-                ? 'NOT YET ANALYZED'
-                : level.label.toUpperCase();
-
-    return _lightCard(
+    final contacts = context.watch<ContactsProvider>().contacts;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(pageMargin, 16, pageMargin, 8),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            children: [
-              BeaconPulse(
-                size: 28,
-                color: dotColor,
-                urgent: enabled && level == ThreatLevel.danger,
-                child: const SizedBox.shrink(),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('AMBIENT THREAT MONITOR', style: HomeText.eyebrow()),
-                    const SizedBox(height: 2),
-                    Text(statusLabel, style: HomeText.title().copyWith(color: dotColor, fontSize: 16)),
-                  ],
-                ),
-              ),
-              TextButton(
-                onPressed: enabled ? emergency.stopAmbientMonitoring : emergency.startAmbientMonitoring,
-                child: Text(
-                  enabled ? 'PAUSE' : 'RESUME',
-                  style: HomeText.caption(color: HomeColors.brandIndigo).copyWith(fontWeight: FontWeight.w700),
-                ),
-              ),
-            ],
-          ),
+          const CallEmergencyButton(filled: true),
           const SizedBox(height: 10),
-          Text(
-            assessment != null && assessment.reason.isNotEmpty
-                ? assessment.reason
-                : enabled
-                    ? "Quietly listening for danger cues — no need to touch your phone."
-                    : 'Not listening. Resume to let the AI watch for danger automatically.',
-            style: HomeText.body(color: HomeColors.textPrimary),
-          ),
+          if (contacts.isEmpty)
+            OutlinedButton.icon(
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const ContactsScreen()),
+              ),
+              icon: const Icon(Icons.person_add_alt_1, size: 20),
+              label: const Text('Add someone to message'),
+            )
+          else
+            FilledButton.icon(
+              onPressed: () async {
+                final opened = await emergency.notifyAllContacts(contacts);
+                if (!opened && context.mounted) {
+                  showMessage(context, "Couldn't open a message on this phone. Call $emergencyNumber.");
+                }
+              },
+              icon: const Icon(Icons.sms_outlined, size: 20),
+              label: Text(contacts.length == 1 ? 'Message ${contacts.first.name}' : 'Message all contacts'),
+            ),
         ],
       ),
     );
   }
 }
 
-class _MapCard extends StatelessWidget {
+/// What is and isn't working, in words. A failure is always shown as one:
+/// believing help is on its way when it isn't is the worst outcome here.
+class _Status extends StatelessWidget {
+  final EmergencyProvider emergency;
   final EmergencyIncident incident;
-  const _MapCard({required this.incident});
+  const _Status({required this.emergency, required this.incident});
 
   @override
   Widget build(BuildContext context) {
     final location = incident.latestLocation;
-    if (location == null) {
-      return _lightCard(child: Text('Locating…', style: HomeText.body()));
-    }
-    final center = ll.LatLng(location.latitude, location.longitude);
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(20),
-      child: Container(
-        decoration: BoxDecoration(border: Border.all(color: HomeColors.cardBorder)),
-        height: 220,
-        child: Stack(
-          children: [
-            FlutterMap(
-              options: MapOptions(initialCenter: center, initialZoom: 15),
-              children: [
-                TileLayer(
-                  urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                  userAgentPackageName: 'com.dharoonbalajii.ai_women_safety',
-                ),
-                MarkerLayer(markers: [
-                  Marker(
-                    point: center,
-                    width: 36,
-                    height: 36,
-                    child: const Icon(Icons.my_location, color: HomeColors.sosCrimson, size: 30),
-                  ),
-                ]),
-              ],
+    final assessment = emergency.latestAmbientAssessment;
+    // Null means nothing has been judged yet, which must never read as "safe".
+    final level = assessment?.analyzed == true ? assessment!.level : null;
+    final listening = emergency.isAmbientMonitoringEnabled;
+    final guardians = emergency.guardians;
+    final answers = [...?guardians?.where((g) => g.response != null)];
+
+    return Column(
+      children: [
+        if (location != null)
+          LocationBlock(
+            latitude: location.latitude,
+            longitude: location.longitude,
+            detail: ['Your location at ${_time(location.timestamp)}', ?roughly(location.accuracy)].join(', '),
+          )
+        else
+          InfoRow(
+            icon: emergency.isLocating ? Icons.location_searching : Icons.location_off_outlined,
+            iconColor: emergency.isLocating ? HomeColors.textSecondary : HomeColors.sosCrimson,
+            title: emergency.isLocating ? 'Finding your location' : 'Location not found',
+            detail: emergency.isLocating ? null : 'Turn on location, then try again',
+            onTap: emergency.isLocating ? null : emergency.retryLocation,
+            trailing: emergency.isLocating
+                ? null
+                : Text('Try again', style: HomeText.button(color: HomeColors.brandIndigo)),
+          ),
+        switch (emergency.guardianReport) {
+          GuardianReportState.sent || GuardianReportState.delayed when guardians != null && guardians.isEmpty =>
+            const InfoRow(
+              icon: Icons.gpp_maybe_outlined,
+              iconColor: HomeColors.sosCrimson,
+              title: 'No guardians to alert',
+              detail: 'Nobody has accepted yet. Call $emergencyNumber or message your contacts',
             ),
-            Positioned(
-              left: 8,
-              bottom: 8,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.9),
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: Text(
-                  '${location.latitude.toStringAsFixed(5)}, ${location.longitude.toStringAsFixed(5)}',
-                  style: HomeText.caption(color: HomeColors.textPrimary),
-                ),
-              ),
+          GuardianReportState.sending => const InfoRow(
+              icon: Icons.shield_outlined,
+              title: 'Sending alert to your guardians',
             ),
-          ],
+          GuardianReportState.retrying => const InfoRow(
+              icon: Icons.gpp_maybe_outlined,
+              iconColor: HomeColors.sosCrimson,
+              title: 'Guardians not alerted yet',
+              detail: 'Still trying. Call $emergencyNumber or message your contacts',
+            ),
+          GuardianReportState.delayed => const InfoRow(
+              icon: Icons.shield_outlined,
+              title: 'Guardians alerted, but updates are delayed',
+              detail: 'Weak connection. Still trying',
+            ),
+          GuardianReportState.sent => InfoRow(
+              icon: Icons.shield_outlined,
+              iconColor: HomeColors.statusGreen,
+              title: 'Alert sent to your guardians',
+              detail: answers.isEmpty ? 'No reply yet. They only see it while their app is open' : null,
+            ),
+          GuardianReportState.failed => const InfoRow(
+              icon: Icons.gpp_maybe_outlined,
+              iconColor: HomeColors.sosCrimson,
+              title: 'Guardians were not alerted',
+              detail: 'Call $emergencyNumber or message your contacts',
+            ),
+        },
+        for (final answer in answers) GuardianAnswerRow(answer),
+        if (incident.contactsNotified)
+          InfoRow(
+            icon: Icons.sms_outlined,
+            title: 'Message opened at ${_time(incident.contactsNotifiedAt!)}',
+            detail: 'It is only sent once you press send',
+          ),
+        InfoRow(
+          icon: listening ? Icons.hearing : Icons.hearing_disabled,
+          iconColor: listening ? (level?.color ?? HomeColors.textSecondary) : HomeColors.textSecondary,
+          title: !listening ? 'Not listening' : level?.label ?? 'Microphone is on',
+          // Only why it isn't working, never what it heard.
+          detail: listening && assessment != null && !assessment.analyzed ? assessment.reason : null,
+          trailing: TextButton(
+            onPressed: listening ? emergency.stopAmbientMonitoring : emergency.startAmbientMonitoring,
+            child: Text(listening ? 'Pause' : 'Resume'),
+          ),
         ),
-      ),
+      ],
     );
   }
 }
 
-/// Two channels into the same AI analysis pipeline — speak or type,
-/// whichever is safe to do right now. Presented as equal tabs rather than
-/// a primary beacon with a text field bolted underneath, since typing is a
-/// real fallback (e.g. when staying silent matters) and not a lesser option.
-class _ReportInputCard extends StatefulWidget {
+/// Type or hold to speak, side by side: whichever is safer right now.
+class _ReportInput extends StatefulWidget {
   final EmergencyProvider emergency;
-  const _ReportInputCard({required this.emergency});
+  const _ReportInput({required this.emergency});
 
   @override
-  State<_ReportInputCard> createState() => _ReportInputCardState();
+  State<_ReportInput> createState() => _ReportInputState();
 }
 
-class _ReportInputCardState extends State<_ReportInputCard> {
-  bool _textMode = false;
-  late final TextEditingController _controller = TextEditingController();
+class _ReportInputState extends State<_ReportInput> {
+  final _controller = TextEditingController();
 
   @override
   void dispose() {
@@ -447,299 +386,97 @@ class _ReportInputCardState extends State<_ReportInputCard> {
   @override
   Widget build(BuildContext context) {
     final emergency = widget.emergency;
+    final recording = emergency.isRecordingVoice;
+    final status = recording
+        ? 'Recording. Let go to send.'
+        : emergency.isAnalyzingVoice
+            ? 'Turning your words into text.'
+            : 'Hold the microphone to speak.';
 
-    return _lightCard(
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: pageMargin),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              Text('REPORT AN UPDATE', style: HomeText.eyebrow()),
-              const Spacer(),
-              _ChannelToggle(
-                textMode: _textMode,
-                onChanged: (value) => setState(() => _textMode = value),
-              ),
-            ],
-          ),
-          const SizedBox(height: 16),
-          if (_textMode) _TextChannel(emergency: emergency, controller: _controller, onSend: _send)
-          else _VoiceChannel(emergency: emergency),
-        ],
-      ),
-    );
-  }
-}
-
-class _ChannelToggle extends StatelessWidget {
-  final bool textMode;
-  final ValueChanged<bool> onChanged;
-  const _ChannelToggle({required this.textMode, required this.onChanged});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(3),
-      decoration: BoxDecoration(
-        color: HomeColors.appBg,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: HomeColors.cardBorder),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          _ChannelTab(label: 'VOICE', selected: !textMode, onTap: () => onChanged(false)),
-          _ChannelTab(label: 'TEXT', selected: textMode, onTap: () => onChanged(true)),
-        ],
-      ),
-    );
-  }
-}
-
-class _ChannelTab extends StatelessWidget {
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-  const _ChannelTab({required this.label, required this.selected, required this.onTap});
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 150),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-        decoration: BoxDecoration(
-          color: selected ? HomeColors.brandTeal : Colors.transparent,
-          borderRadius: BorderRadius.circular(7),
-        ),
-        child: Text(
-          label,
-          style: HomeText.caption(color: selected ? Colors.white : HomeColors.textSecondary)
-              .copyWith(fontWeight: selected ? FontWeight.w700 : FontWeight.w500),
-        ),
-      ),
-    );
-  }
-}
-
-class _VoiceChannel extends StatelessWidget {
-  final EmergencyProvider emergency;
-  const _VoiceChannel({required this.emergency});
-
-  @override
-  Widget build(BuildContext context) {
-    final label = emergency.isAnalyzingVoice
-        ? 'Analyzing…'
-        : emergency.isRecordingVoice
-            ? 'Listening… release to send'
-            : 'Hold to speak an update';
-
-    return Row(
-      children: [
-        GestureDetector(
-          onLongPressStart: (_) => emergency.startVoiceRecording(),
-          onLongPressEnd: (_) => emergency.stopVoiceRecordingAndAnalyze(),
-          child: BeaconPulse(
-            size: 64,
-            color: emergency.isRecordingVoice ? HomeColors.sosCrimson : HomeColors.brandTeal,
-            urgent: emergency.isRecordingVoice,
-            child: Icon(
-              emergency.isAnalyzingVoice ? Icons.hourglass_top : Icons.mic,
-              color: Colors.white,
-            ),
-          ),
-        ),
-        const SizedBox(width: 16),
-        Expanded(
-          child: Text(label, style: HomeText.body(color: HomeColors.textPrimary)),
-        ),
-      ],
-    );
-  }
-}
-
-class _TextChannel extends StatelessWidget {
-  final EmergencyProvider emergency;
-  final TextEditingController controller;
-  final VoidCallback onSend;
-  const _TextChannel({required this.emergency, required this.controller, required this.onSend});
-
-  @override
-  Widget build(BuildContext context) {
-    final analyzing = emergency.isAnalyzingText;
-
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.end,
-      children: [
-        Expanded(
-          child: TextField(
-            controller: controller,
-            enabled: !analyzing,
-            minLines: 1,
-            maxLines: 4,
-            textInputAction: TextInputAction.send,
-            onSubmitted: (_) => onSend(),
-            style: HomeText.body(color: HomeColors.textPrimary),
-            decoration: InputDecoration(
-              hintText: "Type what's happening…",
-              hintStyle: HomeText.body(),
-              isDense: true,
-              filled: true,
-              fillColor: HomeColors.appBg,
-              contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
-              focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-                borderSide: const BorderSide(color: HomeColors.brandTeal, width: 1.5),
-              ),
-            ),
-          ),
-        ),
-        const SizedBox(width: 10),
-        SizedBox(
-          width: 48,
-          height: 48,
-          child: IconButton.filled(
-            onPressed: analyzing ? null : onSend,
-            style: IconButton.styleFrom(
-              backgroundColor: HomeColors.brandTeal,
-              disabledBackgroundColor: HomeColors.cardBorder,
-              shape: const CircleBorder(),
-            ),
-            icon: analyzing
-                ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                  )
-                : const Icon(Icons.send_rounded, color: Colors.white),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _SafeZonesCard extends StatelessWidget {
-  final List<SafePlace> places;
-  final bool lookupFailed;
-  final Future<void> Function() onRefresh;
-
-  const _SafeZonesCard({required this.places, required this.lookupFailed, required this.onRefresh});
-
-  IconData _iconFor(SafePlaceType type) {
-    switch (type) {
-      case SafePlaceType.police:
-        return Icons.local_police_outlined;
-      case SafePlaceType.hospital:
-        return Icons.local_hospital_outlined;
-      case SafePlaceType.publicPlace:
-        return Icons.storefront_outlined;
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return _lightCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Expanded(child: Text('NEAREST SAFE PLACES', style: HomeText.eyebrow())),
-              IconButton(
-                icon: const Icon(Icons.refresh, size: 18, color: HomeColors.textSecondary),
-                onPressed: onRefresh,
-              ),
-            ],
-          ),
-          if (places.isEmpty && lookupFailed)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 8),
-              child: Text(
-                "Couldn't get a location fix — enable location access and tap refresh.",
-                style: HomeText.body(),
-              ),
-            )
-          else if (places.isEmpty)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 8),
-              child: Text(
-                'No safe places found nearby — check your connection and tap refresh.',
-                style: HomeText.body(),
-              ),
-            )
-          else
-            ...places.take(4).map(
-                  (place) => Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 6),
-                    child: Row(
-                      children: [
-                        Icon(_iconFor(place.type), size: 18, color: HomeColors.textSecondary),
-                        const SizedBox(width: 10),
-                        Expanded(child: Text(place.title, style: HomeText.body(color: HomeColors.textPrimary))),
-                        Text(place.distanceLabel, style: HomeText.caption()),
-                      ],
+              Expanded(
+                child: TextField(
+                  controller: _controller,
+                  textInputAction: TextInputAction.send,
+                  onSubmitted: (_) => _send(),
+                  style: HomeText.rowTitle(),
+                  decoration: InputDecoration(
+                    hintText: 'Type an update',
+                    suffixIcon: IconButton(
+                      tooltip: 'Send',
+                      onPressed: _send,
+                      icon: const Icon(Icons.send, color: HomeColors.brandIndigo),
                     ),
                   ),
                 ),
+              ),
+              const SizedBox(width: 10),
+              Semantics(
+                container: true,
+                button: true,
+                label: 'Hold to speak an update',
+                child: GestureDetector(
+                  onLongPressStart: (_) => emergency.startVoiceRecording(),
+                  onLongPressEnd: (_) => emergency.stopVoiceRecordingAndAnalyze(),
+                  // The system took over the touch, for a call or a dialog.
+                  onLongPressCancel: emergency.stopVoiceRecordingAndAnalyze,
+                  child: Container(
+                    width: 56,
+                    height: 56,
+                    decoration: BoxDecoration(
+                      color: recording ? HomeColors.sosCrimson : HomeColors.brandIndigo,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: const Icon(Icons.mic, color: Colors.white),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(status, style: HomeText.caption()),
         ],
       ),
     );
   }
 }
 
-class _ContactsQuickActions extends StatelessWidget {
+class _SafePlaces extends StatelessWidget {
+  final EmergencyProvider emergency;
+  const _SafePlaces({required this.emergency});
+
   @override
   Widget build(BuildContext context) {
-    final contacts = context.watch<ContactsProvider>().contacts;
-    final emergency = context.read<EmergencyProvider>();
-
-    return _lightCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text('TRUSTED CONTACTS', style: HomeText.eyebrow()),
-          const SizedBox(height: 8),
-          if (contacts.isEmpty)
-            Text('No contacts added yet.', style: HomeText.body())
-          else ...[
-            for (final contact in contacts)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 4),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        '${contact.name} · ${contact.relationship}',
-                        style: HomeText.body(color: HomeColors.textPrimary),
-                      ),
-                    ),
-                    TextButton(
-                      onPressed: () => emergency.alertService.notifyContact(
-                        contact,
-                        emergency.activeIncident!,
-                      ),
-                      child: Text('NOTIFY', style: HomeText.caption(color: HomeColors.brandIndigo).copyWith(fontWeight: FontWeight.w700)),
-                    ),
-                  ],
-                ),
-              ),
-            const SizedBox(height: 4),
-            OutlinedButton.icon(
-              style: OutlinedButton.styleFrom(
-                foregroundColor: HomeColors.textPrimary,
-                side: const BorderSide(color: HomeColors.cardBorder),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-              ),
-              onPressed: () => emergency.notifyAllContacts(contacts),
-              icon: const Icon(Icons.campaign_outlined, size: 18),
-              label: const Text('NOTIFY ALL CONTACTS'),
-            ),
-          ],
-        ],
-      ),
+    final places = SafePlace.mix(emergency.safePlaces, 4);
+    final searching = emergency.isFindingSafePlaces || emergency.isLocating;
+    final missing = emergency.safePlacesLookupFailed ? notFoundYet(places) : null;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SectionLabel(
+          'Nearest help',
+          trailing: searching
+              ? null
+              : TextButton(onPressed: emergency.refreshSafePlaces, child: const Text('Refresh')),
+        ),
+        if (places.isNotEmpty) ...[
+          for (final place in places) SafePlaceRow(place: place),
+          if (missing != null) Notice(missing),
+        ] else if (searching)
+          const Notice('Looking for places near you.')
+        else if (emergency.activeIncident?.latestLocation == null)
+          const Notice('This needs your location.')
+        else if (emergency.safePlacesLookupFailed)
+          const Notice("Couldn't search the map. Trying again by itself.")
+        else
+          const Notice(nothingNearby),
+      ],
     );
   }
 }

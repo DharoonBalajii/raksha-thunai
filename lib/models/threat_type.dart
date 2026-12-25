@@ -13,11 +13,11 @@ extension ThreatTypeX on ThreatType {
   String get label {
     switch (this) {
       case ThreatType.following:
-        return 'Being Followed';
+        return 'Being followed';
       case ThreatType.threatened:
         return 'Threatened';
       case ThreatType.medical:
-        return 'Medical Emergency';
+        return 'Medical emergency';
       case ThreatType.accident:
         return 'Accident';
       case ThreatType.harassment:

@@ -1,3 +1,5 @@
+import 'package:intl/intl.dart';
+
 import 'incident_update.dart';
 import 'location_point.dart';
 import 'threat_type.dart';
@@ -37,6 +39,17 @@ class EmergencyIncident {
 
   LocationPoint? get latestLocation =>
       locationTrail.isNotEmpty ? locationTrail.last : null;
+
+  /// What guardians read: the gist, then the latest updates, newest first so
+  /// that nothing recent is lost to the server's 2000 character limit.
+  String get guardianSummary {
+    final recent = updates.reversed.take(6);
+    final text = [
+      if (aiSummary.isNotEmpty && recent.every((u) => u.text != aiSummary)) aiSummary,
+      for (final u in recent) '${DateFormat('h:mm a').format(u.timestamp.toLocal())}: ${u.text}',
+    ].join('\n');
+    return text.length <= 1900 ? text : text.substring(0, 1900);
+  }
 
   Map<String, dynamic> toJson() => {
         'id': id,
