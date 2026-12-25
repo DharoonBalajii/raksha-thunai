@@ -43,6 +43,12 @@ class ContactsProvider extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> clear() async {
+    _contacts = [];
+    await _store.save(_contacts);
+    notifyListeners();
+  }
+
   Future<void> removeContact(String id) async {
     _contacts.removeWhere((c) => c.id == id);
     await _store.save(_contacts);

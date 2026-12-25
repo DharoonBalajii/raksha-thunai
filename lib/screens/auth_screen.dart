@@ -4,7 +4,9 @@ import 'package:provider/provider.dart';
 import '../models/user_role.dart';
 import '../providers/auth_provider.dart';
 import '../services/auth_service.dart';
+import '../services/launch_service.dart';
 import '../theme/home_theme.dart';
+import '../widgets/ui.dart';
 
 enum _Step { phone, otp }
 
@@ -37,7 +39,7 @@ class _AuthScreenState extends State<AuthScreen> {
   Future<void> _sendOtp() async {
     final phone = _phoneController.text.trim();
     if (!_phonePattern.hasMatch(phone)) {
-      setState(() => _error = 'Enter a phone number in international format, e.g. +919876543210');
+      setState(() => _error = 'Enter your number with country code, like +919876543210.');
       return;
     }
     setState(() {
@@ -96,159 +98,141 @@ class _AuthScreenState extends State<AuthScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final phoneStep = _step == _Step.phone;
     return Scaffold(
-      backgroundColor: HomeColors.appBg,
-      body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 32),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(20),
-                  child: Image.asset('assets/icon/app_icon.png', width: 76, height: 76, fit: BoxFit.contain),
-                ),
-                const SizedBox(height: 20),
-                Text('Raksha Thunai', style: HomeText.greeting().copyWith(fontSize: 26), textAlign: TextAlign.center),
-                const SizedBox(height: 6),
-                Text(
-                  _step == _Step.phone
-                      ? 'Sign in with your phone number to get started.'
-                      : 'Enter the code sent to ${_phoneController.text.trim()}',
-                  style: HomeText.body(),
-                  textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: 28),
-                if (_step == _Step.phone) ..._buildPhoneStep() else ..._buildOtpStep(),
-                if (_error != null) ...[
-                  const SizedBox(height: 14),
-                  Text(_error!, style: HomeText.body(color: HomeColors.sosCrimson), textAlign: TextAlign.center),
-                ],
-                const SizedBox(height: 18),
-                TextButton(
-                  onPressed: () => context.read<AuthProvider>().skipSignIn(_role),
-                  child: Text('Skip for demo', style: HomeText.body(color: HomeColors.textSecondary)),
-                ),
-              ],
-            ),
+      appBar: AppBar(
+        title: const Text('Raksha Thunai'),
+        actions: [
+          TextButton.icon(
+            onPressed: () => openDialer(emergencyNumber),
+            style: TextButton.styleFrom(foregroundColor: HomeColors.sosCrimson),
+            icon: const Icon(Icons.call, size: 18),
+            label: const Text('Call $emergencyNumber'),
           ),
-        ),
-      ),
-    );
-  }
-
-  List<Widget> _buildPhoneStep() {
-    return [
-      Row(
-        children: [
-          Expanded(child: _RoleChip(label: 'I need protection', selected: _role == UserRole.protected, onTap: () => setState(() => _role = UserRole.protected))),
-          const SizedBox(width: 10),
-          Expanded(child: _RoleChip(label: "I'm a Guardian", selected: _role == UserRole.guardian, onTap: () => setState(() => _role = UserRole.guardian))),
+          const SizedBox(width: 8),
         ],
       ),
-      const SizedBox(height: 16),
-      TextField(
-        controller: _phoneController,
-        keyboardType: TextInputType.phone,
-        style: HomeText.body(color: HomeColors.textPrimary),
-        decoration: _decoration('Phone number'),
-      ),
-      const SizedBox(height: 18),
-      _PrimaryButton(label: 'Send code', loading: _loading, onPressed: _sendOtp),
-    ];
-  }
-
-  List<Widget> _buildOtpStep() {
-    return [
-      if (_otpIsMock)
-        Container(
-          margin: const EdgeInsets.only(bottom: 16),
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(
-            color: HomeColors.brandTeal.withValues(alpha: 0.1),
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: Text(
-            'Demo mode: SMS isn\'t configured on the server yet, so no real code was sent. Enter 000000 to continue.',
-            style: HomeText.caption(color: HomeColors.brandTeal),
-            textAlign: TextAlign.center,
-          ),
-        ),
-      TextField(
-        controller: _otpController,
-        keyboardType: TextInputType.number,
-        style: HomeText.body(color: HomeColors.textPrimary),
-        decoration: _decoration('6-digit code'),
-      ),
-      const SizedBox(height: 18),
-      _PrimaryButton(label: 'Verify & continue', loading: _loading, onPressed: _verifyOtp),
-      const SizedBox(height: 10),
-      TextButton(
-        onPressed: _loading ? null : () => setState(() => _step = _Step.phone),
-        child: Text('Change phone number', style: HomeText.body(color: HomeColors.textSecondary)),
-      ),
-    ];
-  }
-
-  InputDecoration _decoration(String label) => InputDecoration(
-        labelText: label,
-        labelStyle: HomeText.body(),
-        filled: true,
-        fillColor: Colors.white,
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: HomeColors.cardBorder)),
-        enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: HomeColors.cardBorder)),
-        focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: const BorderSide(color: HomeColors.brandIndigo, width: 1.5)),
-      );
-}
-
-class _RoleChip extends StatelessWidget {
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-  const _RoleChip({required this.label, required this.selected, required this.onTap});
-
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      borderRadius: BorderRadius.circular(12),
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 10),
-        decoration: BoxDecoration(
-          color: selected ? HomeColors.brandIndigo : Colors.white,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: selected ? HomeColors.brandIndigo : HomeColors.cardBorder),
-        ),
-        child: Text(
-          label,
-          textAlign: TextAlign.center,
-          style: HomeText.cardTitle(color: selected ? Colors.white : HomeColors.textPrimary).copyWith(fontSize: 13),
+      body: SafeArea(
+        top: false,
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(pageMargin, 16, pageMargin, 24),
+          children: [
+            Text(phoneStep ? 'Enter your phone number' : 'Enter the code', style: HomeText.headline()),
+            const SizedBox(height: 6),
+            Text(
+              phoneStep
+                  ? 'We use it to sign you in.'
+                  : _otpIsMock
+                      ? 'Text messages are not set up yet, so none was sent. Use 000000.'
+                      : 'Sent to ${_phoneController.text.trim()}',
+              style: HomeText.body(),
+            ),
+            const SizedBox(height: 20),
+            ...(phoneStep ? _phoneFields() : _codeFields()),
+            if (_error != null) ...[
+              const SizedBox(height: 12),
+              Text(_error!, style: HomeText.body(color: HomeColors.sosCrimson)),
+            ],
+            const SizedBox(height: 20),
+            FilledButton(
+              onPressed: _loading ? null : (phoneStep ? _sendOtp : _verifyOtp),
+              child: Text(
+                phoneStep ? (_loading ? 'Sending code' : 'Send code') : (_loading ? 'Checking code' : 'Continue'),
+              ),
+            ),
+            const SizedBox(height: 8),
+            if (!phoneStep)
+              TextButton(
+                onPressed: _loading
+                    ? null
+                    : () => setState(() {
+                          _step = _Step.phone;
+                          _error = null;
+                        }),
+                child: const Text('Change phone number'),
+              ),
+            TextButton(
+              style: TextButton.styleFrom(foregroundColor: HomeColors.textSecondary),
+              onPressed: () => context.read<AuthProvider>().skipSignIn(_role),
+              child: const Text('Skip for demo'),
+            ),
+          ],
         ),
       ),
     );
   }
+
+  List<Widget> _phoneFields() => [
+        TextField(
+          controller: _phoneController,
+          keyboardType: TextInputType.phone,
+          autofillHints: const [AutofillHints.telephoneNumber],
+          style: HomeText.title(),
+          decoration: const InputDecoration(labelText: 'Phone number'),
+        ),
+        const SizedBox(height: 12),
+        _RoleOption(
+          title: 'I want protection',
+          detail: 'Start an SOS when I need help',
+          selected: _role == UserRole.protected,
+          onTap: () => setState(() => _role = UserRole.protected),
+        ),
+        _RoleOption(
+          title: "I'm a guardian",
+          detail: 'Get alerts from people I look after',
+          selected: _role == UserRole.guardian,
+          onTap: () => setState(() => _role = UserRole.guardian),
+        ),
+      ];
+
+  List<Widget> _codeFields() => [
+        TextField(
+          controller: _otpController,
+          autofocus: true,
+          keyboardType: TextInputType.number,
+          autofillHints: const [AutofillHints.oneTimeCode],
+          onSubmitted: (_) => _verifyOtp(),
+          style: HomeText.title(),
+          decoration: const InputDecoration(labelText: '6-digit code'),
+        ),
+      ];
 }
 
-class _PrimaryButton extends StatelessWidget {
-  final String label;
-  final bool loading;
-  final VoidCallback onPressed;
-  const _PrimaryButton({required this.label, required this.loading, required this.onPressed});
+class _RoleOption extends StatelessWidget {
+  final String title;
+  final String detail;
+  final bool selected;
+  final VoidCallback onTap;
+  const _RoleOption({required this.title, required this.detail, required this.selected, required this.onTap});
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      height: 52,
-      child: FilledButton(
-        style: FilledButton.styleFrom(
-          backgroundColor: HomeColors.brandIndigo,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+    return Semantics(
+      inMutuallyExclusiveGroup: true,
+      checked: selected,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 10),
+          child: Row(
+            children: [
+              Icon(
+                selected ? Icons.radio_button_checked : Icons.radio_button_off,
+                color: selected ? HomeColors.brandIndigo : HomeColors.textSecondary,
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(title, style: HomeText.rowTitle()),
+                    Text(detail, style: HomeText.caption()),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ),
-        onPressed: loading ? null : onPressed,
-        child: loading
-            ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-            : Text(label),
       ),
     );
   }
