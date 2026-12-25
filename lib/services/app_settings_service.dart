@@ -1,7 +1,7 @@
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// Small local device preferences — nothing here is synced to the backend
-/// or tied to a signed-in account; it's per-device behavior.
+/// Small local device preferences — nothing here is synced to the backend.
+/// They go when the person signs out.
 class AppSettingsService {
   static const _autoTriggerKey = 'auto_trigger_sos_on_launch';
 
@@ -13,6 +13,11 @@ class AppSettingsService {
   Future<void> setAutoTriggerOnLaunch(bool value) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_autoTriggerKey, value);
+  }
+
+  Future<void> clear() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_autoTriggerKey);
   }
 }
 

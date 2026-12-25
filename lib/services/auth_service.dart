@@ -45,6 +45,7 @@ class AuthService {
   static const _sessionIdKey = 'auth_session_id';
   static const _jwtKey = 'auth_jwt';
   static const _userKey = 'auth_user';
+  static const _dataOwnerKey = 'data_owner';
 
   final _storage = const FlutterSecureStorage();
 
@@ -92,6 +93,9 @@ class AuthService {
 
   Future<void> signOut() async {
     final sessionId = await _storage.read(key: _sessionIdKey);
+    // Before the request, which can take a while without signal: someone may
+    // sign in again meanwhile.
+    await _clearStorage();
     if (sessionId != null) {
       try {
         await http
@@ -106,7 +110,24 @@ class AuthService {
         // person is signed out of this device even if the request failed.
       }
     }
-    await _clearStorage();
+  }
+
+  /// Whose contacts and history are on this phone. Stays when a session runs
+  /// out, so they are still there when the same person signs in again.
+  Future<String?> dataOwner() => _storage.read(key: _dataOwnerKey);
+
+  Future<void> setDataOwner(String userId) => _storage.write(key: _dataOwnerKey, value: userId);
+
+  /// The session saved on this phone, read without touching the network.
+  Future<VerifyOtpResult?> readStoredSession() async {
+    final sessionId = await _storage.read(key: _sessionIdKey);
+    final userJson = await _storage.read(key: _userKey);
+    if (sessionId == null || userJson == null) return null;
+    return VerifyOtpResult(
+      sessionId: sessionId,
+      jwt: await _storage.read(key: _jwtKey) ?? '',
+      user: AppUser.fromJson(jsonDecode(userJson) as Map<String, dynamic>),
+    );
   }
 
   /// Loads a persisted session and confirms it's still valid by refreshing

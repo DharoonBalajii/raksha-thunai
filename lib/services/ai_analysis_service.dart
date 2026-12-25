@@ -1,13 +1,10 @@
-import 'dart:convert';
 import 'dart:io';
 
-import 'package:http/http.dart' as http;
-
-import '../config/backend_config.dart';
 import '../models/ambient_threat_assessment.dart';
 import '../models/threat_level.dart';
 import '../models/threat_type.dart';
 import '../models/voice_analysis_result.dart';
+import 'api_client.dart';
 
 /// Calls this app's own backend for every voice/text/ambient analysis —
 /// the backend holds the Sarvam key (admin-provisioned, never shipped in
@@ -15,74 +12,46 @@ import '../models/voice_analysis_result.dart';
 /// honest about failure the same way the backend does: a request that
 /// didn't get a real classification returns `analyzed: false` with a
 /// plain-language reason, never a guess.
+///
+/// The server only does this for people who are signed in, so without a
+/// session nothing leaves the phone.
 class AiAnalysisService {
   static const _timeout = Duration(seconds: 25);
 
-  Future<VoiceAnalysisResult> analyzeVoiceClip(File? audioFile) async {
-    if (audioFile == null) {
-      return const VoiceAnalysisResult(
-        transcript: '',
-        summary: 'No audio was captured for this update.',
-        analyzed: false,
-      );
-    }
+  static bool get _signedIn => ApiSession.sessionId != null;
 
+  Future<VoiceAnalysisResult> analyzeVoiceClip(File? audioFile) async {
+    if (audioFile == null) return _notAnalyzed('No audio was captured for this update.');
+    if (!_signedIn) return _notAnalyzed("You are not signed in, so it couldn't be turned into text.");
     try {
-      final request = http.MultipartRequest('POST', Uri.parse('$backendBaseUrl/ai/voice'))
-        ..files.add(await http.MultipartFile.fromPath('audio', audioFile.path));
-      final response = await http.Response.fromStream(await request.send().timeout(_timeout));
-      return _parseVoiceResponse(response);
+      return _voiceResult(await ApiClient.upload('/ai/voice', audioFile, timeout: _timeout));
+    } on ApiException {
+      return _notAnalyzed("The server couldn't turn it into text.");
     } catch (_) {
-      return const VoiceAnalysisResult(
-        transcript: '',
-        summary: "Couldn't reach the server to analyze this recording.",
-        analyzed: false,
-      );
+      return _notAnalyzed("Couldn't reach the server to turn it into text.");
     }
   }
 
   Future<VoiceAnalysisResult> analyzeTextMessage(String message) async {
-    final trimmed = message.trim();
-    if (trimmed.isEmpty) {
-      return const VoiceAnalysisResult(transcript: '', summary: 'No message was entered.', analyzed: false);
-    }
-
+    final words = message.trim();
+    if (words.isEmpty) return _notAnalyzed('No message was entered.');
+    if (!_signedIn) return _notAnalyzed('You are not signed in.', words: words);
     try {
-      final response = await http
-          .post(
-            Uri.parse('$backendBaseUrl/ai/text'),
-            headers: {'Content-Type': 'application/json'},
-            body: jsonEncode({'message': trimmed}),
-          )
-          .timeout(_timeout);
-      return _parseVoiceResponse(response, fallbackTranscript: trimmed);
+      return _voiceResult(await ApiClient.post('/ai/text', {'message': words}, _timeout), words: words);
     } catch (_) {
-      return VoiceAnalysisResult(
-        transcript: trimmed,
-        summary: 'Reported: "$trimmed" — could not reach the server to analyze it.',
-        analyzed: false,
-      );
+      return _notAnalyzed("The server couldn't check it.", words: words);
     }
   }
 
   Future<AmbientThreatAssessment> assessAmbientAudio(File? audioFile) async {
     final now = DateTime.now();
-    if (audioFile == null) {
-      return AmbientThreatAssessment(reason: 'No audio was captured this cycle.', timestamp: now, analyzed: false);
-    }
+    AmbientThreatAssessment notChecked(String reason) =>
+        AmbientThreatAssessment(reason: reason, timestamp: now, analyzed: false);
 
+    if (audioFile == null) return notChecked('No audio was captured this cycle.');
+    if (!_signedIn) return notChecked('You are not signed in, so recordings are not checked.');
     try {
-      final request = http.MultipartRequest('POST', Uri.parse('$backendBaseUrl/ai/ambient'))
-        ..files.add(await http.MultipartFile.fromPath('audio', audioFile.path));
-      final response = await http.Response.fromStream(await request.send().timeout(_timeout));
-      if (response.statusCode != 200) {
-        return AmbientThreatAssessment(
-          reason: 'Ambient audio analysis failed for this cycle.',
-          timestamp: now,
-          analyzed: false,
-        );
-      }
-      final body = jsonDecode(response.body) as Map<String, dynamic>;
+      final body = await ApiClient.upload('/ai/ambient', audioFile, timeout: _timeout);
       return AmbientThreatAssessment(
         analyzed: body['analyzed'] as bool? ?? false,
         transcript: body['transcript'] as String? ?? '',
@@ -90,32 +59,23 @@ class AiAnalysisService {
         reason: body['reason'] as String? ?? 'Ambient audio assessed.',
         timestamp: now,
       );
+    } on ApiException {
+      return notChecked("The last recording couldn't be checked.");
     } catch (_) {
-      return AmbientThreatAssessment(
-        reason: 'Ambient monitoring needs a Sarvam AI key — add one in Profile.',
-        timestamp: now,
-        analyzed: false,
-      );
+      return notChecked("Couldn't reach the server, so the last recording wasn't checked.");
     }
   }
 
-  VoiceAnalysisResult _parseVoiceResponse(http.Response response, {String fallbackTranscript = ''}) {
-    if (response.statusCode != 200) {
-      return VoiceAnalysisResult(
-        transcript: fallbackTranscript,
-        summary: 'Analysis failed (server returned ${response.statusCode}).',
-        analyzed: false,
+  static VoiceAnalysisResult _notAnalyzed(String reason, {String words = ''}) =>
+      VoiceAnalysisResult(transcript: words, summary: reason, analyzed: false);
+
+  static VoiceAnalysisResult _voiceResult(Map<String, dynamic> body, {String words = ''}) => VoiceAnalysisResult(
+        analyzed: body['analyzed'] as bool? ?? false,
+        transcript: body['transcript'] as String? ?? words,
+        detectedLanguage: body['detectedLanguage'] as String?,
+        threatType: ThreatTypeX.fromNameOrNull(body['threatType'] as String?),
+        summary: body['summary'] as String? ?? '',
       );
-    }
-    final body = jsonDecode(response.body) as Map<String, dynamic>;
-    return VoiceAnalysisResult(
-      analyzed: body['analyzed'] as bool? ?? false,
-      transcript: body['transcript'] as String? ?? fallbackTranscript,
-      detectedLanguage: body['detectedLanguage'] as String?,
-      threatType: ThreatTypeX.fromNameOrNull(body['threatType'] as String?),
-      summary: body['summary'] as String? ?? '',
-    );
-  }
 }
 
 final aiAnalysisService = AiAnalysisService();

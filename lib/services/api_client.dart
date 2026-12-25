@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:http/http.dart' as http;
 
@@ -38,10 +39,26 @@ class ApiException implements Exception {
 /// and retries — callers never have to think about token expiry.
 class ApiClient {
   static Future<Map<String, dynamic>> get(String path) => _send('GET', path);
-  static Future<Map<String, dynamic>> post(String path, [Map<String, dynamic>? body]) =>
-      _send('POST', path, body);
+  static Future<Map<String, dynamic>> post(String path, [Map<String, dynamic>? body, Duration timeout = _timeout]) =>
+      _send('POST', path, body, timeout);
   static Future<Map<String, dynamic>> patch(String path, [Map<String, dynamic>? body]) =>
       _send('PATCH', path, body);
+  static Future<Map<String, dynamic>> delete(String path) => _send('DELETE', path);
+
+  /// Sends a recording.
+  static Future<Map<String, dynamic>> upload(String path, File audio, {required Duration timeout}) =>
+      _withFreshToken(() async {
+        final request = http.MultipartRequest('POST', Uri.parse('$backendBaseUrl$path'))
+          ..headers.addAll(_authorization)
+          ..files.add(await http.MultipartFile.fromPath('audio', audio.path));
+        return http.Response.fromStream(await request.send()).timeout(timeout);
+      });
+
+  static const _timeout = Duration(seconds: 20);
+
+  static Map<String, String> get _authorization => {
+        if (ApiSession.jwt != null) 'Authorization': 'Bearer ${ApiSession.jwt}',
+      };
 
   // A screen that fires several authorized requests at once (the guardian
   // dashboard's alerts + invites poll) can have all of them 401 together on
@@ -61,13 +78,17 @@ class ApiClient {
     String method,
     String path, [
     Map<String, dynamic>? body,
-  ]) async {
-    var response = await _attempt(method, path, body);
+    Duration timeout = _timeout,
+  ]) =>
+      _withFreshToken(() => _attempt(method, path, body).timeout(timeout));
+
+  static Future<Map<String, dynamic>> _withFreshToken(Future<http.Response> Function() attempt) async {
+    var response = await attempt();
     if (response.statusCode == 401 && ApiSession.sessionId != null) {
       final refreshed = await _refreshSharedOnce();
       if (refreshed != null) {
         ApiSession.jwt = refreshed;
-        response = await _attempt(method, path, body);
+        response = await attempt();
       }
     }
 
@@ -80,17 +101,14 @@ class ApiClient {
 
   static Future<http.Response> _attempt(String method, String path, Map<String, dynamic>? body) {
     final uri = Uri.parse('$backendBaseUrl$path');
-    final headers = {
-      'Content-Type': 'application/json',
-      if (ApiSession.jwt != null) 'Authorization': 'Bearer ${ApiSession.jwt}',
-    };
-    final request = switch (method) {
+    final headers = {'Content-Type': 'application/json', ..._authorization};
+    return switch (method) {
       'GET' => http.get(uri, headers: headers),
       'POST' => http.post(uri, headers: headers, body: body != null ? jsonEncode(body) : null),
       'PATCH' => http.patch(uri, headers: headers, body: body != null ? jsonEncode(body) : null),
+      'DELETE' => http.delete(uri, headers: _authorization),
       _ => throw ArgumentError('Unsupported method: $method'),
     };
-    return request.timeout(const Duration(seconds: 20));
   }
 
   static String _extractError(http.Response response) {
