@@ -35,6 +35,10 @@ class MainActivity : FlutterActivity() {
                     result.error("sos_service", e.message, null)
                 }
             }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "raksha_thunai/network_location")
+            .setMethodCallHandler { call, result ->
+                if (call.method == "get") NetworkLocation.request(app, result::success) else result.notImplemented()
+            }
     }
 
     override fun onDestroy() {
