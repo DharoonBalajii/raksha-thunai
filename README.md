@@ -13,7 +13,6 @@
 [![Team: Cruise CTRL](https://img.shields.io/badge/TEAM-CRUISE_CTRL-0ea5e9?style=for-the-badge&logo=github&logoColor=white)](https://github.com)
 [![Flutter: Android & iOS](https://img.shields.io/badge/MOBILE-FLUTTER_3.x-02569B?style=for-the-badge&logo=flutter&logoColor=white)](https://flutter.dev)
 [![Supabase: Realtime Sync](https://img.shields.io/badge/DATABASE-SUPABASE_REALTIME-3ECF8E?style=for-the-badge&logo=supabase&logoColor=white)](https://supabase.com)
-[![Clerk: Identity & Auth](https://img.shields.io/badge/SECURITY-CLERK_AUTH-6C47FF?style=for-the-badge&logo=clerk&logoColor=white)](https://clerk.com)
 [![MSG91: Emergency SMS/OTP](https://img.shields.io/badge/DISPATCH-MSG91_TELEPHONY-FF5722?style=for-the-badge&logo=twilio&logoColor=white)](https://msg91.com)
 
 <br/>
@@ -215,7 +214,7 @@ flowchart TD
         A["🚨 Hardware Gesture / One-Tap Widget"] --> B["📱 Flutter Client Engine"]
         B --> C["📍 High-Precision GPS Telemetry"]
         B --> D["🎙️ Background Audio Streamer"]
-        B -.-> E["🔐 Clerk Auth & MSG91 2FA"]
+        B -.-> E["🔐 Phone sign-in (own sessions) & MSG91 codes"]
     end
 
     subgraph S2 ["2. Sarvam AI Intelligence & Code-Switch Layer"]
@@ -263,7 +262,7 @@ apps/mobile_app/
 │   ├── core/
 │   │   ├── audio/           # Background microphone & audio streaming
 │   │   ├── location/        # High-accuracy GPS telemetry & geofencing
-│   │   └── security/        # Clerk token cache & biometric checks
+│   │   └── security/        # Session storage & biometric checks
 │   ├── features/
 │   │   ├── sos/             # One-tap panic trigger & transit safety timer
 │   │   ├── incidents/       # Real-time incident timeline & updates
@@ -306,7 +305,7 @@ website demo/
 | :--- | :--- | :--- |
 | **Mobile Core** | ![Flutter](https://img.shields.io/badge/Flutter-02569B?logo=flutter&logoColor=white) | Cross-platform client for iOS & Android |
 | **AI Intelligence** | ![Sarvam AI](https://img.shields.io/badge/Sarvam_AI-6366f1?logo=openai&logoColor=white) | Indic STT (23 Languages), Code-Switching & Acoustic Threat NLP |
-| **Auth & Identity** | ![Clerk](https://img.shields.io/badge/Clerk-6C47FF?logo=clerk&logoColor=white) | Secure user authentication and session management |
+| **Auth & Identity** | Phone number + one-time code, sessions kept in PostgreSQL | Secure user authentication and session management |
 | **Telephony / SMS** | ![MSG91](https://img.shields.io/badge/MSG91-FF5722?logo=twilio&logoColor=white) | Instant transactional emergency SMS & OTP |
 | **Database & Realtime** | ![Supabase](https://img.shields.io/badge/Supabase-3ECF8E?logo=supabase&logoColor=white) | PostgreSQL, Realtime WebSocket sync & PostGIS spatial queries |
 | **Responder Web** | ![React](https://img.shields.io/badge/React_18-61DAFB?logo=react&logoColor=black) ![Vite](https://img.shields.io/badge/Vite_8-646CFF?logo=vite&logoColor=white) | High-speed dispatcher CAD dashboard |
