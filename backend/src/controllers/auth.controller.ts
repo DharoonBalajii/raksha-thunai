@@ -19,17 +19,21 @@ async function resolvePurpose(phoneNumber: string): Promise<OtpPurpose> {
   return existing ? 'SIGN_IN' : 'SIGN_UP';
 }
 
-/// No SMS provider is wired up, so the only code there is is a fixed one that
-/// everybody knows. Outside development that would let anyone in as anyone.
-function requireSignInCodes() {
-  if (env.ALLOW_TEST_SIGN_IN_CODE) return;
-  logger.error('auth: refused, because no SMS provider is connected and ALLOW_TEST_SIGN_IN_CODE is off');
+const SHARED_TEST_CODE = '000000';
+
+/// No SMS provider is wired up, so the only codes are ones set on the server:
+/// a tester's own, or, in development, a fixed one that everybody knows. That
+/// one would let anyone in as anyone, so it stays off everywhere else.
+function signInCodeFor(phoneNumber: string): string {
+  const code = env.TESTER_CODES.get(phoneNumber) ?? (env.ALLOW_TEST_SIGN_IN_CODE ? SHARED_TEST_CODE : undefined);
+  if (code) return code;
+  logger.warn('auth: refused, because no SMS provider is connected and this number is not a tester');
   throw new HttpError(503, "This server can't send sign-in codes yet.");
 }
 
 export async function sendOtp(req: Request, res: Response) {
-  requireSignInCodes();
   const { phoneNumber, role } = sendOtpSchema.parse(req.body);
+  const code = signInCodeFor(phoneNumber);
 
   const recentRequests = await otpRepository.countRecentRequests(
     phoneNumber,
@@ -48,16 +52,17 @@ export async function sendOtp(req: Request, res: Response) {
     }
   }
 
-  // No SMS provider is wired up — every send is a mock. The client is told
-  // this explicitly (mock: true) rather than pretending a text went out.
+  // Nothing was sent. The app is told so, rather than pretending a text went
+  // out: either the shared code works, or the tester has to know their own.
   await otpRepository.create({ phoneNumber, purpose });
 
-  res.status(200).json({ purpose, mock: true });
+  const mock = code === SHARED_TEST_CODE;
+  res.status(200).json({ purpose, mock, tester: !mock });
 }
 
 export async function verifyOtp(req: Request, res: Response) {
-  requireSignInCodes();
   const { phoneNumber, role, code } = verifyOtpSchema.parse(req.body);
+  const expected = signInCodeFor(phoneNumber);
   const purpose = await resolvePurpose(phoneNumber);
 
   const activeOtp = await otpRepository.findActive(phoneNumber, purpose);
@@ -68,11 +73,9 @@ export async function verifyOtp(req: Request, res: Response) {
     throw new HttpError(429, 'Too many incorrect attempts. Request a new OTP.');
   }
 
-  // No SMS provider is wired up, so there's no real code to check against —
-  // "000000" is the one accepted mock value, same as the client is told.
-  if (code !== '000000') {
+  if (code !== expected) {
     await otpRepository.incrementAttempts(activeOtp.id);
-    throw new HttpError(401, 'Mock OTP mismatch (use 000000)');
+    throw new HttpError(401, 'That code is not right.');
   }
 
   // Consumed only after every downstream step below succeeds — the mock has

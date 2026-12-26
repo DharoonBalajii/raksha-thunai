@@ -25,6 +25,7 @@ class _AuthScreenState extends State<AuthScreen> {
   UserRole _role = UserRole.protected;
   bool _loading = false;
   bool _otpIsMock = false;
+  bool _otpIsTesters = false;
   String? _error;
 
   static final _phonePattern = RegExp(r'^\+[1-9]\d{7,14}$');
@@ -51,6 +52,7 @@ class _AuthScreenState extends State<AuthScreen> {
       setState(() {
         _step = _Step.otp;
         _otpIsMock = result.mock;
+        _otpIsTesters = result.tester;
         _loading = false;
       });
     } on AuthException catch (e) {
@@ -124,7 +126,9 @@ class _AuthScreenState extends State<AuthScreen> {
                   ? 'We use it to sign you in.'
                   : _otpIsMock
                       ? 'Text messages are not set up yet, so none was sent. Use 000000.'
-                      : 'Sent to ${_phoneController.text.trim()}',
+                      : _otpIsTesters
+                          ? 'Text messages are not set up yet, so none was sent. Use the code you were given.'
+                          : 'Sent to ${_phoneController.text.trim()}',
               style: HomeText.body(),
             ),
             const SizedBox(height: 20),

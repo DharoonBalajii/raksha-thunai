@@ -14,6 +14,6 @@ process.on('unhandledRejection', (err) => {
   logger.error({ err }, 'unhandledRejection — process kept alive, but this must be fixed');
 });
 
-app.listen(env.PORT, () => {
-  logger.info({ port: env.PORT }, 'raksha-thunai-backend listening');
-});
+const ready = () => logger.info({ port: env.PORT, host: env.HOST }, 'raksha-thunai-backend listening');
+if (env.HOST) app.listen(env.PORT, env.HOST, ready);
+else app.listen(env.PORT, ready);

@@ -4,6 +4,9 @@ import { z } from 'zod';
 const envSchema = z
   .object({
     PORT: z.coerce.number().default(4000),
+    // Which network address to listen on. Unset = all of them. Behind a proxy
+    // or tunnel on the same machine, use 127.0.0.1 so nothing can go around it.
+    HOST: z.string().optional(),
     NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
     CORS_ORIGINS: z
       .string()
@@ -24,6 +27,25 @@ const envSchema = z
 
     CLERK_SECRET_KEY: z.string().min(1, 'CLERK_SECRET_KEY is required'),
     CLERK_PUBLISHABLE_KEY: z.string().min(1, 'CLERK_PUBLISHABLE_KEY is required'),
+
+    // People who may sign in before an SMS provider is connected, each with a
+    // private code of their own: "+910000000001:48151623,+910000000002:...".
+    // Safe on a live server, as it lets in only these numbers.
+    TESTER_CODES: z
+      .string()
+      .default('')
+      .transform((value, context) => {
+        const testers = new Map<string, string>();
+        for (const entry of value.split(',').map((part) => part.trim()).filter(Boolean)) {
+          const match = /^(\+[1-9]\d{7,14}):(\d{8})$/.exec(entry);
+          if (!match) {
+            context.addIssue({ code: 'custom', message: 'TESTER_CODES must look like +910000000001:12345678, with 8-digit codes' });
+            return z.NEVER;
+          }
+          testers.set(match[1]!, match[2]!);
+        }
+        return testers;
+      }),
 
     // Admin-provisioned Sarvam AI key. Lives only here — the app never sees
     // it, so it can't be extracted from the client or its network traffic.

@@ -9,7 +9,10 @@ import '../models/user_role.dart';
 
 class SendOtpResult {
   final bool mock;
-  const SendOtpResult({required this.mock});
+
+  /// No text was sent; this person was given a code of their own.
+  final bool tester;
+  const SendOtpResult({required this.mock, required this.tester});
 }
 
 class VerifyOtpResult {
@@ -62,7 +65,7 @@ class AuthService {
       throw AuthException(_extractError(response));
     }
     final body = jsonDecode(response.body) as Map<String, dynamic>;
-    return SendOtpResult(mock: body['mock'] as bool? ?? false);
+    return SendOtpResult(mock: body['mock'] as bool? ?? false, tester: body['tester'] as bool? ?? false);
   }
 
   Future<VerifyOtpResult> verifyOtp({

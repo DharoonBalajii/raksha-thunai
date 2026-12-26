@@ -311,6 +311,15 @@ void main() {
       await tap(tester, 'Continue');
     }
 
+    screenTest('tells a tester to use their own code, not one everybody knows', (tester) async {
+      await openApp(tester, signedIn: false);
+      server.elsewhere = (_) => http.Response(jsonEncode({'mock': false, 'tester': true}), 200);
+      await tester.enterText(find.byType(TextField), '+910000000001');
+      await tap(tester, 'Send code');
+      expect(find.textContaining('Use the code you were given'), findsOneWidget);
+      expect(find.textContaining('000000'), findsNothing);
+    });
+
     screenTest('takes everything private with it when she signs out, and says so first', (tester) async {
       secure['sos_pin'] = '2580';
       await openApp(tester);
