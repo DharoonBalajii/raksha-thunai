@@ -37,6 +37,23 @@ test('someone new signs up, and signs in to the same account later', async () =>
   assert.equal((await api('GET', '/incidents/alerts', { token: first.jwt })).status, 200);
 });
 
+test('her secret word is listened for, and a bad one never stops the listening', async () => {
+  const ambient = async (listenFor?: string) => {
+    const form = new FormData();
+    form.set('audio', new Blob(['sound'], { type: 'audio/mp4' }), 'clip.m4a');
+    if (listenFor !== undefined) form.set('listenFor', listenFor);
+    return api('POST', '/ai/ambient', { as: 'her', form });
+  };
+  sarvam.hears = 'அந்த pineapple எங்கே';
+  const heard = await ambient('pineapple');
+  assert.deepEqual([heard.status, heard.body.transcript], [200, sarvam.hears]);
+  assert.deepEqual([sarvam.asked!.get('mode'), sarvam.asked!.get('keyterms')], ['codemix', '["pineapple"]']);
+  for (const none of [undefined, '', 'x'.repeat(65)]) {
+    assert.equal((await ambient(none)).status, 200);
+    assert.equal(sarvam.asked!.get('keyterms'), null);
+  }
+});
+
 test('the test sign-in code works only where it has been switched on', async () => {
   const person = { phoneNumber: '+910000000001', role: 'PROTECTED' };
   const sent = await api('POST', '/auth/send-otp', { body: person });

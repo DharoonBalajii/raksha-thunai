@@ -124,10 +124,12 @@ class SarvamService {
     }
   }
 
-  async assessAmbient(audio: Buffer, filename: string, mimeType: string): Promise<AmbientResult> {
+  /// [listenFor] is her secret word: the transcript must be able to show it,
+  /// even in the middle of a Tamil or Hindi sentence.
+  async assessAmbient(audio: Buffer, filename: string, mimeType: string, listenFor?: string): Promise<AmbientResult> {
     let transcript = '';
     try {
-      const result = await this.transcribe(audio, filename, mimeType);
+      const result = await this.transcribe(audio, filename, mimeType, listenFor);
       transcript = result.transcript;
     } catch (error) {
       logger.warn({ err: error }, 'sarvam: ambient transcription failed');
@@ -151,10 +153,15 @@ class SarvamService {
     }
   }
 
-  private async transcribe(audio: Buffer, filename: string, mimeType: string): Promise<{ transcript: string; language: string | null }> {
+  private async transcribe(audio: Buffer, filename: string, mimeType: string, listenFor?: string): Promise<{ transcript: string; language: string | null }> {
     const form = new FormData();
     form.set('language_code', 'unknown');
-    form.set('model', 'saaras:v3');
+    form.set('model', 'saaras:v4');
+    if (listenFor) {
+      // English words in English letters, whatever language is around them.
+      form.set('mode', 'codemix');
+      form.set('keyterms', JSON.stringify([listenFor]));
+    }
     form.set('file', new Blob([audio], { type: mimeType }), filename);
 
     const response = await fetch(STT_URL, {
