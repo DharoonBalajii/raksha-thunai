@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cover_service_name">Raksha black screen</string>
+    <string name="cover_service_description">During an SOS, your secret word can make this phone look switched off. This lets the app cover the whole screen in black, ignore the volume buttons and close the power menu while it is hidden. It does nothing at any other time, and it cannot read your screen.</string>
+</resources>

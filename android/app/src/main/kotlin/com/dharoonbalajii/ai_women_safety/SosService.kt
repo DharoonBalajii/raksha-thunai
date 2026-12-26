@@ -48,6 +48,10 @@ class SosService : Service() {
 
     override fun onDestroy() {
         isRunning = false
+        if (HiddenMode.isOn) {
+            HiddenMode.hide(this)
+            HiddenMode.onRevealed?.invoke()
+        }
         wakeLock?.let { if (it.isHeld) it.release() }
         super.onDestroy()
     }
