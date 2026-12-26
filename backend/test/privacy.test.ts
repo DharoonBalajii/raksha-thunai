@@ -2,12 +2,13 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { after, beforeEach, test } from 'node:test';
-import { api, env, prisma, resetPeople, shutDown } from './setup.js';
+import { api, env, prisma, resetPeople, sarvam, shutDown } from './setup.js';
 
 beforeEach(async () => {
   await resetPeople();
   await prisma.otpVerification.deleteMany();
   env.ALLOW_TEST_SIGN_IN_CODE = true;
+  env.TESTER_CODES = new Map();
 });
 after(shutDown);
 
@@ -24,6 +25,18 @@ test('one account cannot use up the AI service, or block another', async () => {
   assert.notEqual((await api('POST', '/ai/voice', { as: 'her' })).status, 429);
 });
 
+test('someone new signs up, and signs in to the same account later', async () => {
+  const guardian = { phoneNumber: '+910000000077', role: 'GUARDIAN' };
+  const signIn = async () => {
+    await api('POST', '/auth/send-otp', { body: guardian });
+    return (await api('POST', '/auth/verify-otp', { body: { ...guardian, code: '000000' } })).body;
+  };
+  const [first, second] = [await signIn(), await signIn()];
+  assert.equal(second.user.id, first.user.id);
+  assert.notEqual(second.jwt, first.jwt);
+  assert.equal((await api('GET', '/incidents/alerts', { token: first.jwt })).status, 200);
+});
+
 test('the test sign-in code works only where it has been switched on', async () => {
   const person = { phoneNumber: '+910000000001', role: 'PROTECTED' };
   const sent = await api('POST', '/auth/send-otp', { body: person });
@@ -34,6 +47,43 @@ test('the test sign-in code works only where it has been switched on', async () 
   const refused = await api('POST', '/auth/send-otp', { body: person });
   assert.equal(refused.status, 503);
   assert.equal(await prisma.otpVerification.count(), 1);
+});
+
+test('a listed tester signs in with their own code, and nobody else gets in', async () => {
+  env.ALLOW_TEST_SIGN_IN_CODE = false;
+  env.TESTER_CODES = new Map([['+910000000001', '48151623'], ['+910000000002', '27182818']]);
+  const her = { phoneNumber: '+910000000001', role: 'PROTECTED' };
+  const send = (body: object) => api('POST', '/auth/send-otp', { body });
+  const verify = async (code: string, body: object = her) => (await api('POST', '/auth/verify-otp', { body: { ...body, code } })).status;
+
+  const sent = await send(her);
+  assert.deepEqual([sent.status, sent.body.mock, sent.body.tester], [200, false, true]);
+  assert.equal(await verify('000000'), 401);
+  assert.equal(await verify('27182818'), 401, "another tester's code");
+  assert.equal((await send({ phoneNumber: '+910000000003', role: 'PROTECTED' })).status, 503);
+  assert.equal(await verify('48151623', { phoneNumber: '+910000000003', role: 'PROTECTED' }), 503);
+
+  const signedIn = await api('POST', '/auth/verify-otp', { body: { ...her, code: '48151623' } });
+  assert.deepEqual([signedIn.status, signedIn.body.user.phoneNumber], [200, '+910000000001']);
+  assert.equal((await api('POST', '/incidents', { token: signedIn.body.jwt, body: { threatType: 'x' } })).status, 201);
+  assert.equal(await verify('48151623'), 400, 'each request for a code signs in once');
+
+  await send(her);
+  for (let i = 0; i < 5; i++) await verify('11111111');
+  assert.equal(await verify('48151623'), 429, 'no endless guessing');
+});
+
+test('tester codes must be long and well formed, or the server does not start', () => {
+  const start = (codes: string) =>
+    execFileSync('node', ['--import', 'tsx', '-e', "import('./src/config/env.ts').then((m) => console.log(JSON.stringify([...m.env.TESTER_CODES])))"], {
+      env: { ...process.env, NODE_ENV: 'production', ALLOW_TEST_SIGN_IN_CODE: '', TESTER_CODES: codes },
+      stdio: 'pipe',
+    }).toString().trim();
+  assert.equal(start(''), '[]');
+  assert.equal(start('+910000000001:48151623, +910000000002:27182818'), '[["+910000000001","48151623"],["+910000000002","27182818"]]');
+  for (const bad of ['+910000000001:000000', '0000000001:48151623', '+910000000001', '+910000000001:abcdefgh']) {
+    assert.throws(() => start(bad), /TESTER_CODES/, bad);
+  }
 });
 
 test('a live server refuses to start with the test sign-in code switched on, and it is off by default', () => {

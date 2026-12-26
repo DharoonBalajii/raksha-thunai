@@ -1,6 +1,5 @@
 // Raksha Thunai backend data model.
-// Postgres (Supabase). Clerk remains the source of truth for identity/session —
-// this schema stores only app-specific data, keyed off the Clerk user id.
+// Postgres. Identity is a phone number this server has checked itself.
 
 generator client {
   provider = "prisma-client-js"
@@ -27,11 +26,12 @@ enum OtpPurpose {
   SIGN_IN
 }
 
-/// One row per authenticated identity. Created only after MSG91 verifies the
-/// phone number and the backend mints/attaches the matching Clerk user.
+/// One row per person, created only after their phone number was checked.
 model User {
   id            String    @id @default(uuid())
-  clerkUserId   String    @unique
+  /// Who this is, wherever sign-in is handled. Today that is here, so it is
+  /// random; an outside service such as Clerk would put its own id in it.
+  accountId     String    @unique @default(uuid()) @map("clerkUserId")
   phoneNumber   String    @unique
   role          UserRole
   createdAt     DateTime  @default(now())
@@ -41,8 +41,20 @@ model User {
   guardianProfile  GuardianProfile?
 
   auditEvents   AuditEvent[]
+  sessions      Session[]
 
   @@index([role])
+}
+
+/// A phone that is signed in.
+model Session {
+  tokenHash  String   @id
+  userId     String
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt  DateTime @default(now())
+  lastUsedAt DateTime @default(now())
+
+  @@index([userId])
 }
 
 model ProtectedProfile {

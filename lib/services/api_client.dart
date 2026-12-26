@@ -8,10 +8,8 @@ import 'auth_service.dart';
 
 /// Holds the current session's JWT/sessionId for services that aren't
 /// widgets and so can't `context.watch<AuthProvider>()` — AuthProvider
-/// pushes into this on every sign-in/refresh/sign-out. A Clerk session JWT
-/// is short-lived by design, so [authorized] always retries once with a
-/// freshly minted token on a 401 rather than assuming the caller has a
-/// recent-enough one.
+/// pushes into this on every sign-in/refresh/sign-out. On a 401,
+/// [ApiClient] asks the server once whether the session still counts.
 class ApiSession {
   ApiSession._();
   static String? jwt;

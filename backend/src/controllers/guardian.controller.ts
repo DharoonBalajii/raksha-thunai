@@ -4,16 +4,16 @@ import { userRepository } from '../repositories/user.repository.js';
 import { inviteGuardianSchema, respondToInviteSchema } from '../validation/guardian.schemas.js';
 import { HttpError } from '../middleware/error-handler.js';
 
-async function requireProtectedProfile(clerkUserId: string) {
-  const user = await userRepository.findByClerkUserId(clerkUserId);
+async function requireProtectedProfile(accountId: string) {
+  const user = await userRepository.findByAccountId(accountId);
   if (!user?.protectedProfile) {
     throw new HttpError(403, 'Only a Protected-role account has guardians');
   }
   return user.protectedProfile;
 }
 
-async function requireGuardianProfile(clerkUserId: string) {
-  const user = await userRepository.findByClerkUserId(clerkUserId);
+async function requireGuardianProfile(accountId: string) {
+  const user = await userRepository.findByAccountId(accountId);
   if (!user?.guardianProfile) {
     throw new HttpError(403, 'Only a Guardian-role account can view/respond to invites');
   }
@@ -27,7 +27,7 @@ async function requireGuardianProfile(clerkUserId: string) {
 /// the same: ask them to sign up as a Guardian first.
 export async function inviteGuardian(req: Request, res: Response) {
   const { guardianPhoneNumber, label } = inviteGuardianSchema.parse(req.body);
-  const protectedProfile = await requireProtectedProfile(req.clerkUserId!);
+  const protectedProfile = await requireProtectedProfile(req.accountId!);
 
   const guardianUser = await userRepository.findByPhoneNumber(guardianPhoneNumber);
   if (!guardianUser?.guardianProfile) {
@@ -46,7 +46,7 @@ export async function inviteGuardian(req: Request, res: Response) {
 }
 
 export async function listMyRelationships(req: Request, res: Response) {
-  const protectedProfile = await requireProtectedProfile(req.clerkUserId!);
+  const protectedProfile = await requireProtectedProfile(req.accountId!);
   const relationships = await guardianRepository.findRelationshipsForProtectedUser(protectedProfile.id);
 
   res.status(200).json({
@@ -62,7 +62,7 @@ export async function listMyRelationships(req: Request, res: Response) {
 
 /// Deliberately doesn't notify the guardian: they may be the danger.
 export async function removeGuardian(req: Request, res: Response) {
-  const protectedProfile = await requireProtectedProfile(req.clerkUserId!);
+  const protectedProfile = await requireProtectedProfile(req.accountId!);
   if (!(await guardianRepository.remove(req.params.id!, protectedProfile.id))) {
     throw new HttpError(404, 'Guardian not found');
   }
@@ -70,7 +70,7 @@ export async function removeGuardian(req: Request, res: Response) {
 }
 
 export async function listPendingInvites(req: Request, res: Response) {
-  const guardianProfile = await requireGuardianProfile(req.clerkUserId!);
+  const guardianProfile = await requireGuardianProfile(req.accountId!);
   const relationships = await guardianRepository.findRelationshipsForGuardian(guardianProfile.id);
 
   res.status(200).json({
@@ -87,7 +87,7 @@ export async function listPendingInvites(req: Request, res: Response) {
 
 export async function respondToInvite(req: Request, res: Response) {
   const { accept } = respondToInviteSchema.parse(req.body);
-  const guardianProfile = await requireGuardianProfile(req.clerkUserId!);
+  const guardianProfile = await requireGuardianProfile(req.accountId!);
 
   const relationship = await guardianRepository.findById(req.params.id!);
   if (!relationship || relationship.guardianId !== guardianProfile.id) {
@@ -102,7 +102,7 @@ export async function respondToInvite(req: Request, res: Response) {
 }
 
 export async function listMyProtectedUsers(req: Request, res: Response) {
-  const guardianProfile = await requireGuardianProfile(req.clerkUserId!);
+  const guardianProfile = await requireGuardianProfile(req.accountId!);
   const relationships = await guardianRepository.findRelationshipsForGuardian(guardianProfile.id);
 
   res.status(200).json({

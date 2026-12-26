@@ -11,16 +11,16 @@ import {
 } from '../validation/incident.schemas.js';
 import { HttpError } from '../middleware/error-handler.js';
 
-async function requireProtectedProfile(clerkUserId: string) {
-  const user = await userRepository.findByClerkUserId(clerkUserId);
+async function requireProtectedProfile(accountId: string) {
+  const user = await userRepository.findByAccountId(accountId);
   if (!user?.protectedProfile) {
     throw new HttpError(403, 'Only a Protected-role account can report an incident');
   }
   return user.protectedProfile;
 }
 
-async function requireGuardianProfile(clerkUserId: string) {
-  const user = await userRepository.findByClerkUserId(clerkUserId);
+async function requireGuardianProfile(accountId: string) {
+  const user = await userRepository.findByAccountId(accountId);
   if (!user?.guardianProfile) {
     throw new HttpError(403, 'Only a Guardian-role account can respond to alerts');
   }
@@ -45,7 +45,7 @@ async function replyToHerPhone(res: Response, httpStatus: number, incident: Inci
 
 export async function reportIncident(req: Request, res: Response) {
   const input = reportIncidentSchema.parse(req.body);
-  const protectedProfile = await requireProtectedProfile(req.clerkUserId!);
+  const protectedProfile = await requireProtectedProfile(req.accountId!);
 
   const existing = input.id ? await incidentRepository.findById(input.id) : null;
   if (existing) {
@@ -65,7 +65,7 @@ export async function reportIncident(req: Request, res: Response) {
 
 export async function updateIncident(req: Request, res: Response) {
   const input = updateIncidentSchema.parse(req.body);
-  const protectedProfile = await requireProtectedProfile(req.clerkUserId!);
+  const protectedProfile = await requireProtectedProfile(req.accountId!);
 
   const incident = await incidentRepository.findById(req.params.id!);
   if (!incident || incident.protectedUserId !== protectedProfile.id) {
@@ -77,7 +77,7 @@ export async function updateIncident(req: Request, res: Response) {
 
 export async function updateIncidentStatus(req: Request, res: Response) {
   const { status, endedAt } = updateIncidentStatusSchema.parse(req.body);
-  const protectedProfile = await requireProtectedProfile(req.clerkUserId!);
+  const protectedProfile = await requireProtectedProfile(req.accountId!);
 
   const { data: id } = incidentIdSchema.safeParse(req.params.id);
   const incident = id ? await incidentRepository.findById(id) : null;
@@ -91,7 +91,7 @@ export async function updateIncidentStatus(req: Request, res: Response) {
 
 export async function respondToAlert(req: Request, res: Response) {
   const { response } = respondToAlertSchema.parse(req.body);
-  const guardianProfile = await requireGuardianProfile(req.clerkUserId!);
+  const guardianProfile = await requireGuardianProfile(req.accountId!);
 
   const incident = await incidentRepository.findById(req.params.id!);
   if (!incident) {
@@ -111,7 +111,7 @@ export async function respondToAlert(req: Request, res: Response) {
 }
 
 export async function listMyActiveIncident(req: Request, res: Response) {
-  const protectedProfile = await requireProtectedProfile(req.clerkUserId!);
+  const protectedProfile = await requireProtectedProfile(req.accountId!);
   const incident = await incidentRepository.findActiveOwnIncident(protectedProfile.id);
   res.status(200).json({ incident: incident ? { incidentId: incident.id, status: incident.status } : null });
 }
@@ -119,7 +119,7 @@ export async function listMyActiveIncident(req: Request, res: Response) {
 const ENDED_SHOWN_FOR_MS = 12 * 60 * 60_000;
 
 export async function listAlerts(req: Request, res: Response) {
-  const guardianProfile = await requireGuardianProfile(req.clerkUserId!);
+  const guardianProfile = await requireGuardianProfile(req.accountId!);
   const now = new Date();
   const [alerts, ended] = await Promise.all([
     incidentRepository.findAlertsForGuardian(guardianProfile.id),

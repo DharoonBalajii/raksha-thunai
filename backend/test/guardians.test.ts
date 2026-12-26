@@ -151,7 +151,7 @@ test('inviting a guardian who is already connected keeps them connected', async 
   await startSos();
   assert.equal((await seenBy('guardian')).alerts.length, 1);
 
-  const label = async () => (await prisma.guardianRelationship.findFirst({ where: { guardian: { user: { clerkUserId: 'guardian' } } } }))!.label;
+  const label = async () => (await prisma.guardianRelationship.findFirst({ where: { guardian: { user: { accountId: 'guardian' } } } }))!.label;
   assert.equal(await label(), 'Amma', 'leaving the name empty does not erase it');
   await invite({ label: 'Mother' });
   assert.equal(await label(), 'Mother');

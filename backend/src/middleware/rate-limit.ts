@@ -9,6 +9,6 @@ export function perAccountRateLimit(limitPerMinute: number) {
     limit: limitPerMinute,
     standardHeaders: true,
     legacyHeaders: false,
-    keyGenerator: (req) => req.clerkUserId!,
+    keyGenerator: (req) => req.accountId!,
   });
 }

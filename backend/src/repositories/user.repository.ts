@@ -9,24 +9,25 @@ export class UserRepository {
     });
   }
 
-  findByClerkUserId(clerkUserId: string) {
+  findByAccountId(accountId: string) {
     return prisma.user.findUnique({
-      where: { clerkUserId },
+      where: { accountId },
       include: { protectedProfile: true, guardianProfile: true },
     });
   }
 
   /// Creates the User row plus its role-specific profile in one transaction.
-  /// Only ever called from the sign-up path, immediately after MSG91 has
-  /// verified the phone number and a Clerk user id has been minted for it.
+  /// Only ever called from the sign-up path, right after the phone number
+  /// has been checked.
   async createWithProfile(params: {
-    clerkUserId: string;
+    /// Random unless given.
+    accountId?: string;
     phoneNumber: string;
     role: UserRole;
   }) {
     return prisma.user.create({
       data: {
-        clerkUserId: params.clerkUserId,
+        accountId: params.accountId,
         phoneNumber: params.phoneNumber,
         role: params.role,
         ...(params.role === 'PROTECTED'

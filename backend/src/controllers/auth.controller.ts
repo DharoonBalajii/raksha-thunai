@@ -2,7 +2,7 @@ import type { Request, Response } from 'express';
 import type { OtpPurpose } from '@prisma/client';
 import { otpRepository } from '../repositories/otp.repository.js';
 import { userRepository } from '../repositories/user.repository.js';
-import { clerkAuthService, SessionEndedError } from '../services/clerk-auth.service.js';
+import { sessionService } from '../services/session.service.js';
 import { sendOtpSchema, verifyOtpSchema, refreshSchema } from '../validation/auth.schemas.js';
 import { env } from '../config/env.js';
 import { HttpError } from '../middleware/error-handler.js';
@@ -78,51 +78,42 @@ export async function verifyOtp(req: Request, res: Response) {
     throw new HttpError(401, 'That code is not right.');
   }
 
-  // Consumed only after every downstream step below succeeds — the mock has
-  // already confirmed the code is correct at this point, but if
-  // Clerk/DB provisioning fails transiently we want the same code to still
-  // be usable on retry rather than forcing the user to request a new SMS.
+  // Used up only once everything below has worked, so that the same code
+  // still works if they have to try again.
   let user = await userRepository.findByPhoneNumber(phoneNumber);
 
   if (!user) {
-    const clerkUserId = await clerkAuthService.findOrCreateUserForVerifiedPhone(phoneNumber);
-    user = await userRepository.createWithProfile({ clerkUserId, phoneNumber, role });
+    user = await userRepository.createWithProfile({ phoneNumber, role });
     logger.info({ userId: user.id, role }, 'auth: sign-up complete');
   } else if (user.role !== role) {
     throw new HttpError(409, 'This phone number is already registered with a different role');
   }
 
-  const session = await clerkAuthService.createSessionForUser(user.clerkUserId);
+  const token = await sessionService.create(user.id);
 
   await otpRepository.markConsumed(activeOtp.id);
 
   res.status(200).json({
-    sessionId: session.sessionId,
-    jwt: session.jwt,
+    // The app was built for two, a session and a short-lived token for it.
+    sessionId: token,
+    jwt: token,
     user: { id: user.id, role: user.role, phoneNumber: user.phoneNumber },
   });
 }
 
+/// A 401 signs the person out, away from their SOS button, so it is only for
+/// a session that has really ended. If that can't be looked up, this throws,
+/// which ends as a 500, and the app tries again.
 export async function refresh(req: Request, res: Response) {
   const { sessionId } = refreshSchema.parse(req.body);
-
-  try {
-    const jwt = await clerkAuthService.refreshSessionToken(sessionId);
-    res.status(200).json({ jwt });
-  } catch (error) {
-    // Never the session id: whoever holds one can act as that person.
-    logger.warn({ err: error }, 'auth: refresh failed');
-    // The app signs the person out on a 401, away from their SOS button, so
-    // an outage must never look like one.
-    if (error instanceof SessionEndedError) {
-      throw new HttpError(401, 'Session is no longer valid. Sign in again.');
-    }
-    throw new HttpError(503, 'Could not check your session right now. Try again.');
+  if (!(await sessionService.keep(sessionId))) {
+    throw new HttpError(401, 'Session is no longer valid. Sign in again.');
   }
+  res.status(200).json({ jwt: sessionId });
 }
 
 export async function signOut(req: Request, res: Response) {
   const { sessionId } = refreshSchema.parse(req.body);
-  await clerkAuthService.revokeSession(sessionId);
+  await sessionService.end(sessionId);
   res.status(204).send();
 }

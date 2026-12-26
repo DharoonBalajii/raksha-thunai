@@ -1,52 +1,33 @@
 import 'dotenv/config';
 import { execFileSync } from 'node:child_process';
-import { createSign, generateKeyPairSync } from 'node:crypto';
+import { createHash } from 'node:crypto';
 
 // Always a separate "<name>_test" database: these tests delete every row.
 const url = new URL(process.env.DATABASE_URL ?? '');
 if (!url.pathname.endsWith('_test')) url.pathname += '_test';
 process.env.DATABASE_URL = url.href;
 process.env.NODE_ENV = 'test';
-process.env.CLERK_SECRET_KEY = 'sk_test_local';
-process.env.CLERK_PUBLISHABLE_KEY = `pk_test_${Buffer.from('clerk.invalid$').toString('base64')}`;
 process.env.SARVAM_API_KEY = 'test';
 process.env.TRUST_PROXY_HOPS = '1';
 process.env.ALLOW_TEST_SIGN_IN_CODE = 'true';
 execFileSync('npx', ['prisma', 'db', 'push', '--skip-generate', '--accept-data-loss'], { stdio: 'pipe' });
 
-const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
-const KID = 'ins_test';
-const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
+/** The token of someone's phone; see [resetPeople]. */
+export const tokenFor = (accountId: string) => `token-of-${accountId}`;
 
-/** A session token signed exactly the way Clerk signs one. */
-export function tokenFor(clerkUserId: string, expiresInSeconds = 60) {
-  const now = Math.floor(Date.now() / 1000);
-  const unsigned = `${encode({ alg: 'RS256', typ: 'JWT', kid: KID })}.${encode({
-    sub: clerkUserId,
-    iss: 'https://clerk.invalid',
-    sid: `sess_${clerkUserId}`,
-    iat: now - 120,
-    nbf: now - 120,
-    exp: now + expiresInSeconds,
-  })}`;
-  return `${unsigned}.${createSign('RSA-SHA256').update(unsigned).sign(privateKey).toString('base64url')}`;
-}
+/** What Sarvam was asked for last, and what it hears and thinks. */
+export const sarvam = { asked: null as FormData | null, hears: '', thinks: '{"level":"none","reason":"Ordinary talk"}' };
 
-/** What Clerk's session-refresh endpoint does next. */
-export const clerk: { refresh: () => Response | Promise<Response> } = {
-  refresh: () => Response.json({ jwt: 'fresh' }),
-};
-
-// Clerk is the only thing faked; everything else is the real server.
+// Sarvam is the only thing faked; everything else is the real server.
 const realFetch = globalThis.fetch;
 globalThis.fetch = async (input, init) => {
   const target = new URL(input instanceof Request ? input.url : String(input));
   if (target.hostname === '127.0.0.1') return realFetch(input, init);
-  if (target.pathname.endsWith('/jwks')) {
-    return Response.json({ keys: [{ ...publicKey.export({ format: 'jwk' }), kid: KID, use: 'sig', alg: 'RS256' }] });
+  if (target.pathname === '/speech-to-text') {
+    sarvam.asked = init!.body as FormData;
+    return Response.json({ transcript: sarvam.hears });
   }
-  if (target.pathname.endsWith('/dev_browser')) return Response.json({ token: 'dev' });
-  if (target.pathname.endsWith('/tokens')) return clerk.refresh();
+  if (target.pathname === '/v1/chat/completions') return Response.json({ choices: [{ message: { content: sarvam.thinks } }] });
   throw new Error(`Unexpected request to ${target.hostname}${target.pathname}`);
 };
 
@@ -59,12 +40,12 @@ const server = app.listen(0, '127.0.0.1');
 await new Promise((resolve) => server.once('listening', resolve));
 const { port } = server.address() as { port: number };
 
-export async function api(method: string, path: string, options: { as?: string; token?: string; body?: unknown; from?: string } = {}) {
+export async function api(method: string, path: string, options: { as?: string; token?: string; body?: unknown; form?: FormData; from?: string } = {}) {
   const token = options.token ?? (options.as ? tokenFor(options.as) : undefined);
   const response = await fetch(`http://127.0.0.1:${port}${path}`, {
     method,
-    headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}), ...(options.from ? { 'x-forwarded-for': options.from } : {}) },
-    body: options.body === undefined ? undefined : JSON.stringify(options.body),
+    headers: { ...(options.form ? {} : { 'content-type': 'application/json' }), ...(token ? { authorization: `Bearer ${token}` } : {}), ...(options.from ? { 'x-forwarded-for': options.from } : {}) },
+    body: options.form ?? (options.body === undefined ? undefined : JSON.stringify(options.body)),
   });
   const isJson = response.headers.get('content-type')?.includes('json');
   return { status: response.status, headers: response.headers, body: isJson ? await response.json() : null };
@@ -73,11 +54,11 @@ export async function api(method: string, path: string, options: { as?: string; 
 /** One protected person, two guardians who have accepted them, and people with no link to them. */
 export async function resetPeople() {
   await prisma.user.deleteMany();
-  const her = await userRepository.createWithProfile({ clerkUserId: 'her', phoneNumber: '+910000000001', role: 'PROTECTED' });
-  await userRepository.createWithProfile({ clerkUserId: 'stranger', phoneNumber: '+910000000003', role: 'PROTECTED' });
+  const her = await userRepository.createWithProfile({ accountId: 'her', phoneNumber: '+910000000001', role: 'PROTECTED' });
+  await userRepository.createWithProfile({ accountId: 'stranger', phoneNumber: '+910000000003', role: 'PROTECTED' });
   const guardians = [
-    { clerkUserId: 'guardian', phoneNumber: '+910000000002', label: 'Amma' },
-    { clerkUserId: 'brother', phoneNumber: '+910000000004', label: null },
+    { accountId: 'guardian', phoneNumber: '+910000000002', label: 'Amma' },
+    { accountId: 'brother', phoneNumber: '+910000000004', label: null },
   ];
   for (const { label, ...account } of guardians) {
     const guardian = await userRepository.createWithProfile({ ...account, role: 'GUARDIAN' });
@@ -85,7 +66,10 @@ export async function resetPeople() {
       data: { protectedUserId: her.protectedProfile!.id, guardianId: guardian.guardianProfile!.id, status: 'ACTIVE', label },
     });
   }
-  await userRepository.createWithProfile({ clerkUserId: 'outsider', phoneNumber: '+910000000005', role: 'GUARDIAN' });
+  await userRepository.createWithProfile({ accountId: 'outsider', phoneNumber: '+910000000005', role: 'GUARDIAN' });
+  for (const { id, accountId } of await prisma.user.findMany()) {
+    await prisma.session.create({ data: { userId: id, tokenHash: createHash('sha256').update(tokenFor(accountId)).digest('hex') } });
+  }
 }
 
 export async function shutDown() {

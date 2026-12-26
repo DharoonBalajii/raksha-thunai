@@ -25,9 +25,6 @@ const envSchema = z
       .optional()
       .transform((value) => value === 'true'),
 
-    CLERK_SECRET_KEY: z.string().min(1, 'CLERK_SECRET_KEY is required'),
-    CLERK_PUBLISHABLE_KEY: z.string().min(1, 'CLERK_PUBLISHABLE_KEY is required'),
-
     // People who may sign in before an SMS provider is connected, each with a
     // private code of their own: "+910000000001:48151623,+910000000002:...".
     // Safe on a live server, as it lets in only these numbers.

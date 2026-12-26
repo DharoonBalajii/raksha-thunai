@@ -40,9 +40,8 @@ class _RefreshResult {
 }
 
 /// Thin client for this app's own backend `/auth/*` routes — the phone/OTP
-/// sign-in flow backed by MSG91 + Clerk on the server. The session (a
-/// Clerk sign-in-token-derived id, functioning like a refresh token) is
-/// the only credential this app ever holds; it's kept in the platform
+/// sign-in flow. The session (a long random token from the server) is the
+/// only credential this app ever holds; it's kept in the platform
 /// keystore/keychain via [FlutterSecureStorage], never SharedPreferences.
 class AuthService {
   static const _sessionIdKey = 'auth_session_id';
@@ -159,12 +158,9 @@ class AuthService {
     }
   }
 
-  /// Mints a fresh JWT for an existing session — Clerk's session tokens are
-  /// short-lived by design, so any long-running screen (e.g. the guardian
-  /// dashboard's polling loop) must call this periodically rather than
-  /// reusing the token from sign-in. Returns null on any failure (revoked
-  /// or unreachable) so callers can fall back gracefully; callers that need
-  /// to tell those apart (i.e. [restoreSession]) use [_refresh] directly.
+  /// Asks the server whether the session still counts, and for the token to
+  /// use. Null if it doesn't or couldn't be asked; to tell those apart (as
+  /// [restoreSession] does), use [_refresh].
   Future<String?> refreshJwt(String sessionId) async {
     final result = await _refresh(sessionId);
     return result.jwt;

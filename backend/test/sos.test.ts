@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { after, beforeEach, test } from 'node:test';
-import { api, clerk, prisma, resetPeople, shutDown, tokenFor } from './setup.js';
+import { api, prisma, resetPeople, shutDown, tokenFor } from './setup.js';
 
 beforeEach(resetPeople);
 after(shutDown);
@@ -14,12 +14,16 @@ test('a signed-in person can report an SOS and their guardian sees it', async ()
   assert.equal((await alertsSeenBy('guardian'))[0].incidentId, report.body.incidentId);
 });
 
-test('missing, expired and forged tokens are refused', async () => {
+const unusedFor = (days: number) => prisma.session.updateMany({ data: { lastUsedAt: new Date(Date.now() - days * 86_400_000) } });
+
+test('missing, made-up and long unused tokens are refused', async () => {
   const body = { threatType: 'threatened' };
-  const [head, payload] = tokenFor('her').split('.');
   assert.equal((await api('POST', '/incidents', { body })).status, 401);
-  assert.equal((await api('POST', '/incidents', { token: tokenFor('her', -60), body })).status, 401);
-  assert.equal((await api('POST', '/incidents', { token: `${head}.${payload}.AAAA`, body })).status, 401);
+  assert.equal((await api('POST', '/incidents', { token: 'made-up', body })).status, 401);
+  const [{ tokenHash }] = await prisma.session.findMany();
+  assert.equal((await api('POST', '/incidents', { token: tokenHash, body })).status, 401, 'what the database holds is no use');
+  await unusedFor(181);
+  assert.equal((await api('POST', '/incidents', { as: 'her', body })).status, 401);
   assert.equal(await prisma.incident.count(), 0);
 });
 
@@ -94,17 +98,26 @@ test('people behind the same proxy each get their own limit', async () => {
   assert.equal(await left('10.0.0.2'), first);
 });
 
-test('refresh says "try again" when Clerk is down, and "sign in again" only when the session has ended', async () => {
-  const refresh = () => api('POST', '/auth/refresh', { body: { sessionId: 'sess_her' } });
-  clerk.refresh = () => Promise.reject(new TypeError('fetch failed'));
-  assert.equal((await refresh()).status, 503);
-  for (const status of [500, 429]) {
-    clerk.refresh = () => new Response('{}', { status });
-    assert.equal((await refresh()).status, 503);
+test('only a session that has ended says "sign in again", never a database that is down', async () => {
+  const refresh = (sessionId = tokenFor('her')) => api('POST', '/auth/refresh', { body: { sessionId } });
+  await unusedFor(179);
+  assert.deepEqual([(await refresh()).status, (await refresh()).body.jwt], [200, tokenFor('her')]);
+  assert.equal((await refresh('made-up')).status, 401);
+
+  const { findFirst, updateMany } = prisma.session;
+  const down = () => Promise.reject(new Error('no database'));
+  Object.assign(prisma.session, { findFirst: down, updateMany: down });
+  try {
+    assert.equal((await refresh()).status, 500);
+    assert.equal((await api('GET', '/incidents/alerts', { as: 'guardian' })).status, 500);
+  } finally {
+    Object.assign(prisma.session, { findFirst, updateMany });
   }
-  // Clerk's gate on development keys, not a statement about the session.
-  clerk.refresh = () => Response.json({ errors: [{ code: 'dev_browser_unauthenticated' }] }, { status: 401 });
-  assert.equal((await refresh()).status, 503);
-  clerk.refresh = () => Response.json({ errors: [{ code: 'resource_not_found' }] }, { status: 404 });
+
+  // Being used is what keeps it going.
+  assert.ok((await prisma.session.findMany({ where: { lastUsedAt: { gt: new Date(Date.now() - 60_000) } } })).length === 1);
+  assert.equal((await api('POST', '/auth/sign-out', { body: { sessionId: tokenFor('her') } })).status, 204);
   assert.equal((await refresh()).status, 401);
+  assert.equal((await api('POST', '/incidents', { as: 'her', body: { threatType: 'x' } })).status, 401);
+  assert.equal((await refresh(tokenFor('guardian'))).status, 200);
 });
