@@ -44,10 +44,16 @@ class ApiClient {
   static Future<Map<String, dynamic>> delete(String path) => _send('DELETE', path);
 
   /// Sends a recording.
-  static Future<Map<String, dynamic>> upload(String path, File audio, {required Duration timeout}) =>
+  static Future<Map<String, dynamic>> upload(
+    String path,
+    File audio, {
+    required Duration timeout,
+    Map<String, String> fields = const {},
+  }) =>
       _withFreshToken(() async {
         final request = http.MultipartRequest('POST', Uri.parse('$backendBaseUrl$path'))
           ..headers.addAll(_authorization)
+          ..fields.addAll(fields)
           ..files.add(await http.MultipartFile.fromPath('audio', audio.path));
         return http.Response.fromStream(await request.send()).timeout(timeout);
       });

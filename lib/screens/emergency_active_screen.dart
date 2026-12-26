@@ -12,6 +12,7 @@ import '../models/threat_level.dart';
 import '../models/threat_type.dart';
 import '../providers/contacts_provider.dart';
 import '../providers/emergency_provider.dart';
+import '../services/hidden_screen_service.dart';
 import '../services/launch_service.dart';
 import '../services/pin_service.dart';
 import '../theme/home_theme.dart';
@@ -352,6 +353,20 @@ class _Status extends StatelessWidget {
             child: Text(listening ? 'Pause' : 'Resume'),
           ),
         ),
+        if (HiddenScreenService.isSupported)
+          InfoRow(
+            icon: Icons.mobile_off_outlined,
+            title: 'Make the phone look off',
+            detail: 'Your secret word brings it back, or two fingers held for 5 seconds',
+            trailing: TextButton(
+              onPressed: () async {
+                if (!await emergency.hideScreen() && context.mounted) {
+                  showMessage(context, "This phone couldn't hide the screen.");
+                }
+              },
+              child: const Text('Go black'),
+            ),
+          ),
       ],
     );
   }

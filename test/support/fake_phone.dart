@@ -73,12 +73,18 @@ class FakeAi extends AiAnalysisService {
       );
 
   @override
-  Future<AmbientThreatAssessment> assessAmbientAudio(File? audioFile) async => hears.isEmpty
+  Future<AmbientThreatAssessment> assessAmbientAudio(File? audioFile, {String? listenFor}) async => hears.isEmpty
       ? AmbientThreatAssessment(reason: '', timestamp: DateTime.now(), analyzed: false)
       : hears.removeAt(0);
 
-  void hear(ThreatLevel level, String reason) => hears.add(
-        AmbientThreatAssessment(reason: reason, level: level, timestamp: DateTime.now(), analyzed: true),
+  void hear(ThreatLevel level, String reason, {String said = ''}) => hears.add(
+        AmbientThreatAssessment(
+          reason: reason,
+          level: level,
+          transcript: said,
+          timestamp: DateTime.now(),
+          analyzed: true,
+        ),
       );
 }
 
@@ -88,6 +94,10 @@ late FakeAi ai;
 late List<String> recorder;
 late List<String> opened;
 late List<String> service;
+
+/// What was asked of the black screen, and whether this phone can do it.
+late List<String> screen;
+late bool canHide;
 
 /// The phone's encrypted storage.
 late Map<String, String> secure;
@@ -104,6 +114,8 @@ void useFakePhone() {
     recorder = [];
     opened = [];
     service = [];
+    screen = [];
+    canHide = true;
     secure = {};
     SharedPreferences.setMockInitialValues({});
     ApiSession.update(jwt: 'token', sessionId: 'sess');
@@ -132,6 +144,10 @@ void useFakePhone() {
     mock('raksha_thunai/sos_service', (call) {
       service.add(call.method);
       return true;
+    });
+    mock('raksha_thunai/hidden_mode', (call) {
+      screen.add(call.method);
+      return switch (call.method) { 'show' => canHide, 'access' => {'cover': true, 'silence': false}, _ => null };
     });
     mock('plugins.flutter.io/url_launcher', (call) {
       if (call.method == 'launch') opened.add((call.arguments as Map)['url'] as String);

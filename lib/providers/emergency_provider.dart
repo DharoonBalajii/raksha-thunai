@@ -20,10 +20,12 @@ import '../models/voice_analysis_result.dart';
 import '../services/ai_analysis_service.dart';
 import '../services/alert_service.dart';
 import '../services/contacts_store.dart';
+import '../services/hidden_screen_service.dart';
 import '../services/incident_store.dart';
 import '../services/incident_sync_service.dart';
 import '../services/location_service.dart';
 import '../services/safe_zone_service.dart';
+import '../services/secret_word_service.dart';
 import '../services/sos_background_service.dart';
 import '../services/voice_capture_service.dart';
 
@@ -36,7 +38,9 @@ export '../services/incident_sync_service.dart' show GuardianReportState;
 /// here is something the app can actually do (locate, analyze, and reach
 /// trusted contacts via the device's own SMS composer), nothing simulated.
 class EmergencyProvider extends ChangeNotifier {
-  EmergencyProvider({AiAnalysisService? ai}) : _ai = ai ?? aiAnalysisService;
+  EmergencyProvider({AiAnalysisService? ai}) : _ai = ai ?? aiAnalysisService {
+    _hiddenScreen.listen(showScreen);
+  }
 
   final AiAnalysisService _ai;
   late final _sync = IncidentSyncService(onChanged: notifyListeners);
@@ -478,16 +482,20 @@ class EmergencyProvider extends ChangeNotifier {
 
   Future<void> _runAmbientLoop() async {
     _ambientLoopRunning = true;
+    // Being checked on the server right now.
+    final checking = <Future<void>>{};
     try {
       while (_ambientMonitoringEnabled && _activeIncident != null) {
         final incident = _activeIncident!;
+        final word = await secretWordService.read();
         // Leave the microphone to a voice message, and pause while a
-        // check-in is unanswered — one concern at a time.
-        if (_isRecordingVoice || _pendingCheckIn != null) {
+        // check-in is unanswered, unless she may say her secret word.
+        if (_isRecordingVoice || (_pendingCheckIn != null && word == null)) {
           await _pauseAmbient(const Duration(seconds: 1));
           continue;
         }
 
+        final wordCounts = _wordCountsFrom(_screenChanges);
         final clip = await _withMicrophone(_recordAmbientClip);
         // Cut short by a voice message, a pause or the end of the SOS.
         if (_isRecordingVoice || !_ambientMonitoringEnabled || !_isLive(incident)) {
@@ -495,31 +503,109 @@ class EmergencyProvider extends ChangeNotifier {
           continue;
         }
 
-        _isAssessingAmbient = true;
-        notifyListeners();
-        final assessment = await _ai.assessAmbientAudio(clip);
-        _voiceCaptureService.delete(clip);
-        _isAssessingAmbient = false;
-        if (!_isLive(incident)) continue;
-        _latestAmbientAssessment = assessment;
-
-        // Only a real, analyzed danger/caution judgment ever means
-        // anything — an unanalyzed cycle (silence, a failed request) is
-        // shown live but never acted on, and "none" is a real judgment,
-        // not the default for "we don't know".
-        if (assessment.analyzed && assessment.level != null && assessment.level != ThreatLevel.none) {
-          // Guardians hear about danger now. The question that follows is
-          // for reaching everyone else, and may never be answered.
-          if (assessment.level == ThreatLevel.danger) {
-            _addUpdate(incident, _heard(assessment), UpdateSource.ambient);
-          }
-          _startCheckIn(assessment);
-        }
-        notifyListeners();
+        late final Future<void> check;
+        check = _checkAmbientClip(incident, clip, word, wordCounts).whenComplete(() => checking.remove(check));
+        checking.add(check);
+        // The next recording starts straight away if she has a secret word,
+        // as nothing said while the server thinks may be missed.
+        if (word == null || checking.length >= 3) await Future.any(checking);
       }
     } finally {
       _ambientLoopRunning = false;
     }
+  }
+
+  Future<void> _checkAmbientClip(
+    EmergencyIncident incident,
+    File? clip,
+    String? word,
+    bool Function() wordCounts,
+  ) async {
+    _isAssessingAmbient = true;
+    notifyListeners();
+    final assessment = await _ai.assessAmbientAudio(clip, listenFor: word);
+    _voiceCaptureService.delete(clip);
+    _isAssessingAmbient = false;
+    if (!_isLive(incident)) return;
+    _latestAmbientAssessment = assessment;
+
+    if (word != null && SecretWordService.isIn(assessment.transcript, word) && wordCounts()) {
+      await (_screenHidden ? showScreen() : hideScreen());
+      if (!_isLive(incident)) return;
+    }
+
+    // Only a real, analyzed danger/caution judgment ever means
+    // anything — an unanalyzed cycle (silence, a failed request) is
+    // shown live but never acted on, and "none" is a real judgment,
+    // not the default for "we don't know".
+    if (assessment.analyzed && assessment.level != null && assessment.level != ThreatLevel.none) {
+      // Guardians hear about danger now. The question that follows is
+      // for reaching everyone else, and may never be answered. With the
+      // screen hidden it can't even be asked, so they hear about all of it.
+      if (assessment.level == ThreatLevel.danger || _screenHidden) {
+        _addUpdate(incident, _heard(assessment), UpdateSource.ambient);
+      }
+      if (!_screenHidden && _pendingCheckIn == null) _startCheckIn(assessment);
+    }
+    notifyListeners();
+  }
+
+  final _hiddenScreen = HiddenScreenService();
+  bool _screenHidden = false;
+  int _screenChanges = 0;
+
+  /// Running while the screen has only just gone black.
+  Timer? _justHidden;
+
+  /// The phone looks switched off, but the SOS goes on.
+  bool get screenHidden => _screenHidden;
+
+  /// Whether the word, heard in a recording that starts now, should do
+  /// anything by the time the server answers. She may say it several times
+  /// until the screen goes black; the later ones must not bring it back.
+  bool Function() _wordCountsFrom(int changes) {
+    final tooSoon = _screenHidden && (_justHidden?.isActive ?? false);
+    return () => !tooSoon && changes == _screenChanges;
+  }
+
+  /// False if this phone couldn't do it.
+  Future<bool> hideScreen() async {
+    final incident = _activeIncident;
+    if (incident == null || _screenHidden) return _screenHidden;
+    _screenHidden = true;
+    _screenChanges++;
+    _justHidden?.cancel();
+    _justHidden = Timer(const Duration(seconds: 10), () {});
+    if (!await _hiddenScreen.show() || !_isLive(incident)) {
+      _screenHidden = false;
+      unawaited(_hiddenScreen.hide());
+      notifyListeners();
+      return false;
+    }
+    // Nobody can answer it now.
+    final unanswered = _endCheckIn();
+    if (unanswered != null && unanswered.level != ThreatLevel.danger) {
+      _addUpdate(incident, _heard(unanswered), UpdateSource.ambient);
+    }
+    _addUpdate(
+      incident,
+      'The phone was made to look switched off. It is silent, but still listening and sharing its location.',
+      UpdateSource.system,
+    );
+    // Without listening, the word couldn't bring it back.
+    startAmbientMonitoring();
+    return true;
+  }
+
+  Future<void> showScreen() async {
+    if (!_screenHidden) return;
+    _screenHidden = false;
+    _screenChanges++;
+    _justHidden?.cancel();
+    final incident = _activeIncident;
+    if (incident != null) _addUpdate(incident, "The phone's screen is back on.", UpdateSource.system);
+    await _hiddenScreen.hide();
+    notifyListeners();
   }
 
   Future<File?> _recordAmbientClip() async {
@@ -663,6 +749,7 @@ class EmergencyProvider extends ChangeNotifier {
     incident.status = status;
     incident.endTime = endedAt;
     _activeIncident = null;
+    unawaited(showScreen());
     _clearPinWait();
     unawaited(_sync.end(incident.id, resolved: status == IncidentStatus.resolved, at: endedAt));
     unawaited(_background.stop());
@@ -692,6 +779,7 @@ class EmergencyProvider extends ChangeNotifier {
     _locationSub?.cancel();
     _checkInTimer?.cancel();
     _pinWaitTimer?.cancel();
+    _justHidden?.cancel();
     _safePlacesPause?.cancel();
     _ambientMonitoringEnabled = false;
     _endAmbientPause();

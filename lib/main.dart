@@ -12,6 +12,7 @@ import 'screens/main_shell_screen.dart';
 import 'services/app_settings_service.dart';
 import 'services/pin_service.dart';
 import 'services/quick_action_service.dart';
+import 'services/secret_word_service.dart';
 import 'theme/app_theme.dart';
 
 final navigatorKey = GlobalKey<NavigatorState>();
@@ -64,6 +65,7 @@ class _AiWomenSafetyAppState extends State<AiWomenSafetyApp> {
     await _contactsProvider.clear();
     await appSettingsService.clear();
     await pinService.clear();
+    await secretWordService.clear();
   }
 
   /// The saved session is normally read in milliseconds. If the phone's

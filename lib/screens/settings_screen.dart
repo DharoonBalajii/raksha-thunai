@@ -5,10 +5,12 @@ import '../models/user_role.dart';
 import '../providers/auth_provider.dart';
 import '../providers/emergency_provider.dart';
 import '../services/app_settings_service.dart';
+import '../services/hidden_screen_service.dart';
 import '../services/pin_service.dart';
 import '../theme/home_theme.dart';
 import '../widgets/pin.dart';
 import '../widgets/ui.dart';
+import 'hidden_screen_setup_screen.dart';
 import 'pin_setup_screen.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -70,7 +72,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final confirmed = await confirmAction(
       context,
       title: 'Sign out?',
-      message: 'This removes your contacts, SOS history and PIN from this phone.',
+      message: 'This removes your contacts, SOS history and PIN, and your secret word, from this phone.',
       confirmLabel: 'Sign out',
     );
     if (!confirmed) return;
@@ -126,6 +128,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 true => TextButton(onPressed: _turnOffPin, child: const Text('Turn off')),
                 false => TextButton(onPressed: _turnOnPin, child: const Text('Turn on')),
               },
+            ),
+          if (user?.role == UserRole.protected && HiddenScreenService.isSupported)
+            InfoRow(
+              icon: Icons.mobile_off_outlined,
+              title: 'Black screen and secret word',
+              detail: 'Make the phone look switched off during an SOS',
+              trailing: const Chevron(),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(builder: (_) => const HiddenScreenSetupScreen()),
+              ),
             ),
           if (user?.role == UserRole.protected)
             InfoRow(

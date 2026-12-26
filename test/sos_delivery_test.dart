@@ -332,6 +332,8 @@ void main() {
   });
 
   testWidgets('a screen reader can reach the text field and the microphone separately', (tester) async {
+    tester.view.physicalSize = const Size(1080, 3200);
+    addTearDown(tester.view.reset);
     final handle = tester.ensureSemantics();
     final sos = EmergencyProvider(ai: ai);
     unawaited(sos.triggerVoiceSOS());

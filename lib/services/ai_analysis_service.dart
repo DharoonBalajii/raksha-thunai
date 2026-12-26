@@ -43,7 +43,8 @@ class AiAnalysisService {
     }
   }
 
-  Future<AmbientThreatAssessment> assessAmbientAudio(File? audioFile) async {
+  /// [listenFor] helps the speech recognition catch her secret word.
+  Future<AmbientThreatAssessment> assessAmbientAudio(File? audioFile, {String? listenFor}) async {
     final now = DateTime.now();
     AmbientThreatAssessment notChecked(String reason) =>
         AmbientThreatAssessment(reason: reason, timestamp: now, analyzed: false);
@@ -51,7 +52,12 @@ class AiAnalysisService {
     if (audioFile == null) return notChecked('No audio was captured this cycle.');
     if (!_signedIn) return notChecked('You are not signed in, so recordings are not checked.');
     try {
-      final body = await ApiClient.upload('/ai/ambient', audioFile, timeout: _timeout);
+      final body = await ApiClient.upload(
+        '/ai/ambient',
+        audioFile,
+        timeout: _timeout,
+        fields: {'listenFor': ?listenFor},
+      );
       return AmbientThreatAssessment(
         analyzed: body['analyzed'] as bool? ?? false,
         transcript: body['transcript'] as String? ?? '',
